@@ -274,3 +274,36 @@ test("the privacy page has sections 6 and 7 as approved, the rest renumbered, Su
   assert.match(html, /מה שאתם כותבים בתיבת "מה לא עובד טוב\?" נשלח לשרת עם המסך, גרסת האפליקציה וסוג המכשיר\. בלי שם, בלי שם משתמש ובלי נתוני יומן, אלא אם כתבתם אותם בעצמכם\. רק מפעיל האפליקציה קורא את המשוב\. הוא נמחק אחרי 12 חודשים\./);
   assert.match(html, /השרת של מצב מחובר, קוד ההעברה, ספירת השימוש, דיווחי השגיאות והמשוב הוא Supabase/);
 });
+
+// ---- Q-67: the layout probe's report ---------------------------------------------------------------------
+test("Q-67: a layout report is a LayoutProbe 'error' within the server's limits, once per tab a day, off when off", async () => {
+  const { window, rpc } = await boot();
+  const E = window.HaimuniaErrors;
+  const line = "v393x852 vv852/0 sy0 sh958 sa59/34 z100 fs17 tsn ap90/958 hd149/213 nw750/852 tb750/852 k- hitbottomNavWrap whyhc";
+  const r = E.describeLayout("add", line);
+  assert.deepEqual({ k: r.p_kind, n: r.p_name, f: r.p_file, s: r.p_screen, l: r.p_line, c: r.p_col }, { k: "error", n: "LayoutProbe", f: "app.js", s: "add", l: null, c: null });
+  assert.equal(r.p_message, line, "ASCII numbers pass the cleaner untouched");
+  assert.match(r.p_fp, /^[0-9a-f]{8}$/);
+  assert.notEqual(E.describeLayout("history", line).p_fp, r.p_fp, "a fingerprint per tab");
+  assert.equal(E.describeLayout("add", "different numbers").p_fp, r.p_fp, "the same tab is the same fingerprint, whatever the numbers");
+  assert.equal(E.describeLayout("nowhere", line).p_screen, "other");
+  await E.reportLayout("add", line);
+  await E.reportLayout("add", line + " again");
+  assert.equal(rpc("client_error_report").length, 1, "one per tab a day");
+  await E.reportLayout("history", line);
+  assert.equal(rpc("client_error_report").length, 2);
+  window.HaimuniaUsage.setOn(false);
+  await E.reportLayout("calendar", line);
+  assert.equal(rpc("client_error_report").length, 2, "usage counting off: nothing");
+});
+
+test("Q-67: the probe runs only on an installed app, and reports only when something is wrong", async () => {
+  const src = read("app.js");
+  assert.match(src, /function scheduleLayoutProbe\(\) \{\n  if \(!isStandalone\(\) \|\| layoutProbeDone\[tab\]\) return;/);
+  assert.match(src, /if \(r\.why\.length && window\.HaimuniaErrors && typeof window\.HaimuniaErrors\.reportLayout === "function"\)/);
+  assert.match(src, /    scheduleLayoutProbe\(\);\n  \} catch \(err\) \{\n    console\.error\("post-render error:", err\);/, "called after every render");
+  const { window, rpc } = await boot();
+  window.render();
+  await wait(1100);
+  assert.equal(rpc("client_error_report").filter((c) => c.body.p_name === "LayoutProbe").length, 0, "a browser tab: no probe");
+});

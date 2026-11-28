@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// Q-67: the layout probe (app.js measureLayout / scheduleLayoutProbe, src/errors.js reportLayout). Run as an
+// installed iPhone as far as Chromium can (safe-area env() rewritten in the page and in app.js, standalone,
+// iPhone UA, 393x852). A healthy layout must send nothing. With the owner's reported fault injected - the page
+// shifted 90px down and a band over the tab labels - the probe must send exactly one LayoutProbe report per tab,
+// with the numbers that show it. Every request to the usage host is caught here and answered locally: nothing is
+// sent anywhere.
+import { chromium } from "playwright";
+import { resolveLocalOnlyTarget } from "./lib/target.mjs";
+import { dismissWelcomeModal } from "./lib/actions.mjs";
+
+let failed = false;
+function check(label, ok, detail = "") { console.log(`${ok ? "PASS" : "FAIL"}  ${label}${detail ? " — " + detail : ""}`); if (!ok) failed = true; }
+const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+const SAFE = (t) => t.replace(/env\(\s*safe-area-inset-bottom\s*(,\s*0(px)?)?\s*\)/g, "34px").replace(/env\(\s*safe-area-inset-top\s*(,\s*0(px)?)?\s*\)/g, "59px");
+const FAULT = "<style>#app{ transform:translateY(90px); } #bottomNavWrap::after{ content:''; position:fixed; left:0; right:0; bottom:0; height:60px; background:var(--surface); z-index:31; }</style>";
+const target = await resolveLocalOnlyTarget();
+console.log(`Target: ${target.url} (local static server, installed-iPhone emulation)`);
+const browser = await chromium.launch();
+
+async function run({ fault, standalone = true }) {
+  const context = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, userAgent: UA, locale: "he-IL" });
+  const page = await context.newPage();
+  const sent = [];
+  const foreign = [];
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, async (route) => {
+    const u = route.request().url();
+    if (/client_error_report/.test(u)) sent.push(JSON.parse(route.request().postData() || "{}"));
+    else foreign.push(u);
+    await route.fulfill({ status: 204, body: "" });
+  });
+  await page.route(/\/(index\.html)?(\?[^/]*)?$/, async (route) => {
+    const res = await route.fetch();
+    let body = SAFE(await res.text());
+    if (standalone) body = body.replace(/\(display-mode:\s*standalone\)/g, "(min-width: 1px)");
+    if (fault) body = body.replace("</head>", FAULT + "</head>");
+    await route.fulfill({ response: res, body, headers: { ...res.headers(), "content-type": "text/html; charset=utf-8" } });
+  });
+  await page.route(/\/app\.js(\?.*)?$/, async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: SAFE(await res.text()), headers: { ...res.headers(), "content-type": "text/javascript" } });
+  });
+  if (standalone) await page.addInitScript(() => { Object.defineProperty(navigator, "standalone", { get: () => true }); });
+  await page.goto(target.url, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#app", { state: "visible", timeout: 15000 });
+  await dismissWelcomeModal(page);
+  await page.evaluate(() => { if (window.haimuniaConnect) window.haimuniaConnect.close(); document.querySelectorAll(".modal-overlay.open").forEach((o) => o.classList.remove("open")); window.render(); });
+  await page.waitForTimeout(1400);
+  await page.evaluate(() => document.querySelector('#bottomTabBar [data-tab="history"]').click());
+  await page.waitForTimeout(1400);
+  await page.evaluate(() => document.querySelector('#bottomTabBar [data-tab="add"]').click()); // back: no second report
+  await page.waitForTimeout(1400);
+  await context.close();
+  return { sent, foreign };
+}
+
+const healthy = await run({ fault: false });
+check("installed, healthy layout: nothing is sent", healthy.sent.length === 0, JSON.stringify(healthy.sent.map((s) => s.p_message)));
+const broken = await run({ fault: true });
+const screens = broken.sent.map((s) => s.p_screen).sort().join(",");
+check("installed, the reported fault: one report per tab, not more", screens === "add,history", screens);
+const r = broken.sent[0] || {};
+check("the report is a LayoutProbe 'error' from app.js, within the server's limits",
+  r.p_kind === "error" && r.p_name === "LayoutProbe" && r.p_file === "app.js" && /^[0-9a-f]{8}$/.test(r.p_fp || "") && (r.p_message || "").length <= 200 && /^[\x20-\x7E]*$/.test(r.p_message || ""), JSON.stringify(r));
+check("it carries the numbers: the 90px shift, the safe areas, what covers the labels, and why",
+  / ap90\//.test(r.p_message) && / sa59\/34 /.test(r.p_message) && / hitbottomNavWrap /.test(r.p_message) && / whyhc$/.test(r.p_message), r.p_message);
+const browserTab = await run({ fault: true, standalone: false });
+check("in a browser tab (not installed) the probe does not run", browserTab.sent.length === 0, String(browserTab.sent.length));
+check("nothing else left the origin unanswered", [healthy, broken, browserTab].every((x) => x.foreign.every((u) => /supabase\.co/.test(u))), [healthy, broken, browserTab].flatMap((x) => x.foreign).join(" "));
+await browser.close();
+await target.close();
+if (failed) { console.log("\nFAILED"); process.exit(1); }
+console.log("\nAll layout probe checks passed.");
