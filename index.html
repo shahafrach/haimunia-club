@@ -1114,6 +1114,14 @@
   .more-menu[open] > summary{ border-color:var(--steel); }
   .more-menu-panel{ position:absolute; inset-inline-end:0; top:calc(100% + 4px); z-index:5; padding:var(--space-2); border-radius:var(--radius-md); border:1px solid var(--border); background:var(--surface); box-shadow:var(--shadow-card); white-space:nowrap; }
   .more-menu-row{ display:flex; justify-content:flex-end; margin-top:var(--space-1); }
+  .more-menu-panel{ display:flex; flex-direction:column; align-items:stretch; gap:var(--space-2); }
+  /* Q-68: the line sheet. */
+  .club-line-form{ padding:var(--space-1) var(--space-4) var(--space-4); display:flex; flex-direction:column; gap:var(--space-2); }
+  .club-line-input{ min-height:var(--tap-min); resize:none; overflow-wrap:anywhere; }
+  .club-line-count{ align-self:flex-end; color:var(--steel); font-size:var(--fs-1); font-variant-numeric:tabular-nums; }
+  .club-line-note{ margin:0; }
+  .club-line-actions{ display:flex; flex-direction:column; gap:var(--space-2); margin-top:var(--space-2); }
+  .club-line-actions .save-btn{ max-width:none; }
   .club-share-line{ display:flex; align-items:center; justify-content:flex-end; gap:10px; flex-wrap:wrap; margin:2px 0 8px; }
   .club-share-line .chip-btn{ min-height:44px; }
   .club-shared-tag{ color:var(--green-text); font-weight:700; font-size:var(--fs-2); }
@@ -3000,6 +3008,29 @@
   <div class="tabbar" id="bottomTabBar" role="tablist" aria-label="מסכים ראשיים"></div>
 </div>
 
+<!-- Q-68: one optional line on a shared post (app.js openClubLineSheet). -->
+<div class="modal-overlay" id="clubLineOverlay" data-action="close-club-line" role="dialog" aria-modal="true" aria-labelledby="clubLineTitle">
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <h2 class="modal-title" id="clubLineTitle">משהו להוסיף?</h2>
+      <button data-action="close-club-line" class="icon-btn" aria-label="סגירה" style="color:var(--steel);">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form id="clubLineForm" class="club-line-form" novalidate>
+      <label for="clubLineInput" class="sr-only">משפט אישי לפוסט במועדון</label>
+      <!-- A two-row field that wraps, so the whole line is readable at large text; Enter saves (app.js), and
+           cleanLine (src/club.js) makes it one line. -->
+      <textarea id="clubLineInput" class="text-input club-line-input" rows="2" maxlength="140" dir="auto" autocomplete="off" enterkeyhint="done" placeholder="סוף סוף שברתי שיא 💪"></textarea>
+      <div id="clubLineCount" class="club-line-count" aria-live="polite" hidden></div>
+      <div class="footer-note club-line-note">רק חברי המועדון רואים. אפשר לערוך או למחוק אחר כך מהפוסט.</div>
+      <div class="club-line-actions">
+        <button type="submit" class="save-btn" id="clubLineSubmit">הוספה</button>
+        <button type="button" class="btn-secondary" data-action="close-club-line">בלי</button>
+      </div>
+    </form>
+  </div>
+</div>
 <!-- Q-60: the app's own date sheet (app.js openDateSheet), for רישום and אימונים. -->
 <div class="modal-overlay" id="dateSheetOverlay" data-action="close-date-sheet" role="dialog" aria-modal="true" aria-labelledby="dateSheetTitle">
   <div class="modal-sheet date-sheet">

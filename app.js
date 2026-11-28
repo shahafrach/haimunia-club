@@ -2145,7 +2145,16 @@ function syncClubShareCheck() {
 function askClubShare(entry, label, prDetail) {
   try {
     if (!entry || !clubShareAvailable()) return;
-    if (clubShareChecked()) confirmClubShare({ entry, prDetail: prDetail || null });
+    if (clubShareChecked()) {
+      // Q-68: the first workout of a day to reach the club (or a PR) offers its line - a toast, not a sheet,
+      // because the save bar is mid-workout; a later set of the same day does not ask again.
+      const sameDayShared = [...entries, ...wodEntries].some((e2) => e2.date === entry.date && e2.id !== entry.id && window.haimuniaClub.isShared(e2.id));
+      confirmClubShare({ entry, prDetail: prDetail || null });
+      if (prDetail || !sameDayShared) {
+        const target = prDetail ? { kind: "pr", entryId: entry.id } : { kind: "day", day: entry.date };
+        showToast("שותף במועדון", { label: "משהו להוסיף?", run: () => offerClubLine(target) });
+      }
+    }
     else window.haimuniaClub.setShared(entry.id, false);
   } catch (e) { /* never in the way of the log */ }
 }
@@ -2164,14 +2173,74 @@ function clubEntryById(id) {
 function shareLoggedToClub(ids) {
   if (!clubShareAvailable()) return;
   const prIds = celebratablePrEntryIds();
+  let target = null;
   for (const id of ids) {
     const e = clubEntryById(id);
     if (!e) continue;
     const isLift = entries.includes(e);
-    confirmClubShare({ entry: e, prDetail: isLift && prIds.has(e.id) ? prGainDetail(e) : null });
+    const pr = isLift && prIds.has(e.id) ? prGainDetail(e) : null;
+    confirmClubShare({ entry: e, prDetail: pr });
+    // Q-68: a deliberate share (לוח שנה, the PR card) asks for its line at once; a PR's line goes on the PR post.
+    if (pr && (!target || target.kind !== "pr")) target = { kind: "pr", entryId: e.id };
+    else if (!target) target = { kind: "day", day: e.date };
   }
   render();
+  if (target) offerClubLine(target);
 }
+
+// ---- Q-68: "משהו להוסיף?" - one optional line on a shared post ----
+// One sheet for the three places a workout is shared (the save bar's toast, לוח שנה, the PR card) and for editing
+// the line later from the member's own post (src/club.js "⋯"). At most 140 characters; the counter shows from 120.
+// At share time an empty field is "no line"; when editing, an empty field removes the line.
+const CLUB_LINE_MAX = 140;
+let clubLineSave = null, clubLineEditing = false, clubLineOpenerEl = null;
+function offerClubLine(target) {
+  if (!window.haimuniaClub || typeof window.haimuniaClub.setLine !== "function") return;
+  openClubLineSheet({ onSave: (text) => window.haimuniaClub.setLine(target, text) });
+}
+function openClubLineSheet({ initial = "", onSave } = {}) {
+  const overlay = document.getElementById("clubLineOverlay"), input = document.getElementById("clubLineInput");
+  if (!overlay || !input) return;
+  clubLineSave = typeof onSave === "function" ? onSave : null;
+  clubLineEditing = !!initial;
+  clubLineOpenerEl = document.activeElement;
+  input.value = String(initial || "").slice(0, CLUB_LINE_MAX);
+  syncClubLineCount();
+  document.getElementById("clubLineSubmit").textContent = clubLineEditing ? "שמירה" : "הוספה";
+  document.body.style.overflow = "hidden";
+  overlay.classList.add("open");
+  setTimeout(() => { try { input.focus(); } catch (e) {} }, 50);
+}
+function closeClubLineSheet() {
+  const overlay = document.getElementById("clubLineOverlay");
+  if (!overlay || !overlay.classList.contains("open")) return;
+  overlay.classList.remove("open");
+  clubLineSave = null;
+  releaseScrollLockIfLastDialog();
+  if (clubLineOpenerEl && clubLineOpenerEl.isConnected && typeof clubLineOpenerEl.focus === "function") clubLineOpenerEl.focus();
+  clubLineOpenerEl = null;
+}
+function syncClubLineCount() {
+  const input = document.getElementById("clubLineInput"), count = document.getElementById("clubLineCount");
+  if (!input || !count) return;
+  const n = input.value.length;
+  count.hidden = n < CLUB_LINE_MAX - 20;
+  count.textContent = `${n}/${CLUB_LINE_MAX}`;
+}
+document.addEventListener("input", (e) => { if (e.target && e.target.id === "clubLineInput") syncClubLineCount(); });
+document.addEventListener("keydown", (e) => {
+  if (!e.target || e.target.id !== "clubLineInput" || e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  const f = document.getElementById("clubLineForm");
+  if (f && typeof f.requestSubmit === "function") f.requestSubmit(); else if (f) f.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+});
+document.addEventListener("submit", (e) => {
+  if (!e.target || e.target.id !== "clubLineForm") return;
+  e.preventDefault();
+  const fn = clubLineSave, text = document.getElementById("clubLineInput").value, editing = clubLineEditing;
+  closeClubLineSheet();
+  if (fn && (text.trim() || editing)) fn(text);
+});
 function unshareLoggedFromClub(ids) {
   if (!clubShareAvailable()) return;
   const days = new Set();
@@ -7690,6 +7759,7 @@ registerAppDialog("settings", { overlayId: "settingsOverlay", isOpen: () => sett
 // dismissed by an accidental Escape - they still get the Tab trap and
 // focus restore, just not the close-on-Escape behavior.
 registerAppDialog("picker", { overlayId: "pickerOverlay", isOpen: () => pickerOpen, close: closePicker });
+registerAppDialog("clubLine", { overlayId: "clubLineOverlay", isOpen: () => !!document.getElementById("clubLineOverlay")?.classList.contains("open"), close: closeClubLineSheet });
 registerAppDialog("dateSheet", { overlayId: "dateSheetOverlay", isOpen: () => dateSheetTarget !== null, close: closeDateSheet });
 registerAppDialog("wodPicker", { overlayId: "wodPickerOverlay", isOpen: () => wodPickerOpen, close: closeWodPicker });
 registerAppDialog("wodBuilder", { overlayId: "wodBuilderOverlay", isOpen: () => wodBuilderOpen, close: closeWodBuilder });
@@ -8503,6 +8573,10 @@ document.addEventListener("click", (e) => {
     closePicker();
   }
   else if (action === "open-date-sheet") { openDateSheet(el.dataset.target); }
+  else if (action === "close-club-line") {
+    if (el.id === "clubLineOverlay" && e.target !== el) return;
+    closeClubLineSheet();
+  }
   else if (action === "close-date-sheet") {
     if (el.id === "dateSheetOverlay" && e.target !== el) return;
     closeDateSheet();

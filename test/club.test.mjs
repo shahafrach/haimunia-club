@@ -74,6 +74,17 @@ function backend({ role = "member", feed = [post(1), post(2)], rpcFail = {}, sha
         return { data: null, error: null };
       };
       const eq = q.eq; q.eq = (col, val) => { if (col === "source_record_id") q._src = val; return eq(); };
+      // Q-68: the author's line is an update of body, by id.
+      q.update = (patch) => {
+        const u = { _id: null, eq: (col, val) => { if (col === "id") u._id = val; return u; },
+          select: async () => {
+            calls.push(["update:" + t, patch, u._id]);
+            const hit = state.posts.find((x) => x.id === u._id) || (u._id && /^p\d+$/.test(u._id) ? { id: u._id } : null);
+            if (hit) Object.assign(hit, patch);
+            return { data: hit ? [{ id: u._id }] : [], error: null };
+          } };
+        return u;
+      };
       return q;
     },
   };
@@ -101,6 +112,7 @@ async function openClub(window) {
   await until(() => $$(window, "#content article").length > 0, "feed");
 }
 const rpcs = (calls, name) => calls.filter(([n]) => n === name);
+const dayRowSrc = (src) => src.slice(src.indexOf("function dayPostRow("), src.indexOf("var posting = {};"));
 // Q-43: the member ticks "לשתף במועדון" on the save bar before saving (owner decision 2026-11-14: per
 // workout). There is no question after the save.
 function setShareBox(window, yes) {
@@ -261,7 +273,11 @@ test("the club source never touches the private log or any other table", async (
   assert.doesNotMatch(src, /private_records|bodyweight|dbGet|dbPut|entries\b/i);
   const tables = [...src.matchAll(/\.from\("([a-z_]+)"\)/g)].map((m) => m[1]).sort();
   assert.deepEqual([...new Set(tables)], ["circle_members", "club_announcements", "workout_posts"]);
-  assert.doesNotMatch(src, /\.from\("workout_posts"\)\.(delete|update|insert)/, "workout_posts is upserted or read; removal goes through post_delete");
+  assert.doesNotMatch(src, /\.from\("workout_posts"\)\.(delete|insert)/, "workout_posts is upserted or read; removal goes through post_delete");
+  // Q-68: the one update is the author's line, body only, by id.
+  const updates = [...src.matchAll(/\.from\("workout_posts"\)\.update\(([^)]*)\)/g)].map((m) => m[1]);
+  assert.deepEqual(updates, ["{ body: body }"], "an update writes body and nothing else");
+  assert.doesNotMatch(dayRowSrc(src), /body/, "the day post's upsert never sends body, so a later set cannot overwrite the line");
 });
 
 // ---- Sharing workouts (owner decisions 2026-11-11: feed and reactions; 2026-11-14: the member chooses per workout) ----
@@ -547,4 +563,85 @@ test("Q-47: the PR card in התקדמות shares the latest personal record thro
   assert.match($(window, ".club-pr-share").textContent, /80/);
   $(window, ".club-pr-share [data-action='club-share-later']").click();
   await until(() => calls.some(([n]) => n === "pr_share") && calls.some(([n]) => n === "upsert:workout_posts"), "PR card and day posted");
+});
+
+// ---- Q-68: one optional line on a shared post ----------------------------------------------------------
+const updates = (calls) => calls.filter(([n]) => n === "update:workout_posts");
+test("Q-68: the first shared workout of a day offers its line; the line goes on that day's post, by id", async () => {
+  const { window, calls } = await boot();
+  await wait(30);
+  await logLift(window, 100, 5, true);
+  await until(() => calls.some(([n]) => n === "upsert:workout_posts"), "day posted");
+  const toast = $(window, "[data-action='toast-action']");
+  assert.ok(toast && /משהו להוסיף/.test(toast.textContent), "a toast, not a sheet, mid-workout");
+  toast.click();
+  assert.ok($(window, "#clubLineOverlay").classList.contains("open"));
+  assert.equal($(window, "#clubLineInput").getAttribute("maxlength"), "140");
+  $(window, "#clubLineInput").value = "  סוף סוף שברתי שיא 💪  ";
+  $(window, "#clubLineForm").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => updates(calls).length === 1, "line written");
+  const [, patch, id] = updates(calls)[0];
+  assert.deepEqual(patch, { body: "סוף סוף שברתי שיא 💪" });
+  assert.equal(id, "wp1", "the day's own post");
+  // A second set the same day: the post is updated, the line is not touched and not asked again.
+  const toastsBefore = $(window, "[data-action='toast-action']");
+  await logLift(window, 100, 6, true);
+  await until(() => calls.filter(([n]) => n === "upsert:workout_posts").length >= 2, "day updated");
+  for (const [n, row] of calls.filter(([n]) => n === "upsert:workout_posts")) assert.ok(!("body" in row), n);
+  assert.ok(!toastsBefore || !$(window, "[data-action='toast-action']") || !/משהו להוסיף/.test($(window, "[data-action='toast-action']").textContent), "not asked again that day");
+});
+
+test("Q-68: a deliberate share asks at once; 'בלי' or an empty field writes nothing", async () => {
+  const { window, calls } = await boot();
+  await wait(30);
+  await logLift(window, 80, 5, false);
+  const id = (await window.dbLoadAll())[0].id;
+  const b = window.document.createElement("button");
+  b.setAttribute("data-action", "club-share-later"); b.dataset.ids = id;
+  window.document.body.appendChild(b); b.click();
+  assert.ok($(window, "#clubLineOverlay").classList.contains("open"), "the sheet opens with the share");
+  $(window, "#clubLineForm").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(60);
+  assert.equal(updates(calls).length, 0, "empty at share time: no line");
+  assert.ok(!$(window, "#clubLineOverlay").classList.contains("open"));
+});
+
+test("Q-68: the member's own post has 'הוספת משפט'; edit and remove; a PR keeps its note", async () => {
+  const mine = post(7, { author_id: ME, post_id: "p7", body: null });
+  const minePr = post(8, { author_id: ME, post_id: "p8", post_type: "POST_PR", body: "שיא אישי בסקוואט: +5%\nסוף סוף" });
+  const { window, calls } = await boot({ feed: [mine, minePr, post(1)] });
+  await openClub(window);
+  assert.ok($(window, "[data-club='edit-line'][data-id='p7']"), "own post");
+  assert.equal($(window, "[data-club='edit-line'][data-id='p1']"), null, "not on someone else's post");
+  assert.equal($(window, "[data-club='edit-line'][data-id='p7']").textContent, "הוספת משפט");
+  assert.equal($(window, "[data-club='edit-line'][data-id='p8']").textContent, "עריכת המשפט");
+  $(window, "[data-club='edit-line'][data-id='p8']").click();
+  assert.equal($(window, "#clubLineInput").value, "סוף סוף", "prefilled with the line, not the note");
+  $(window, "#clubLineInput").value = "שיא חדש!";
+  $(window, "#clubLineForm").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => updates(calls).length === 1, "edited");
+  assert.deepEqual(updates(calls)[0].slice(1), [{ body: "שיא אישי בסקוואט: +5%\nשיא חדש!" }, "p8"]);
+  await until(() => $(window, "[data-club='clear-line'][data-id='p8']"), "remove offered");
+  $(window, "[data-club='clear-line'][data-id='p8']").click();
+  await until(() => updates(calls).length === 2, "removed");
+  assert.deepEqual(updates(calls)[1].slice(1), [{ body: "שיא אישי בסקוואט: +5%" }, "p8"], "the note stays");
+});
+
+test("Q-68: the line is plain text in the card, at most 140, the counter shows near the limit", async () => {
+  const { window } = await boot({ feed: [post(3, { body: "<b>שלום</b> https://x.example" })] });
+  await openClub(window);
+  const card = $(window, "#content article");
+  assert.equal(card.querySelector("b"), null, "no markup");
+  assert.equal(card.querySelector("a"), null, "no links");
+  assert.match(card.textContent, /<b>שלום<\/b> https:\/\/x\.example/);
+  const C = window.haimuniaClub;
+  assert.equal(C.cleanLine("א".repeat(200)).length, 140);
+  assert.equal(C.cleanLine("a\nb\tc"), "a b c", "one line");
+  window.openClubLineSheet({ onSave: () => {} });
+  const input = $(window, "#clubLineInput"), count = $(window, "#clubLineCount");
+  input.value = "א".repeat(100); input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(count.hidden, true);
+  input.value = "א".repeat(125); input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(count.hidden, false);
+  assert.equal(count.textContent, "125/140");
 });
