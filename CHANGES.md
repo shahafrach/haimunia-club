@@ -1,3 +1,11 @@
+# 3.22.0 — משפט אישי על אימון ששותף במועדון — 2026-11-28
+
+- Q-68 (#72): when a workout is shared to the club, a short personal line can go with it ("משהו להוסיף?", up to
+  140 characters, plain text). The first shared workout of a day, or a PR, offers it in a toast; sharing from לוח
+  שנה or the PR card asks at once. The member's own post has a "⋯" menu to add, edit or remove the line; on a PR
+  post the line sits under the PR note, which stays. The feed shows it under the result.
+- No IndexedDB change. No server change (the post's body was already the author's to edit).
+
 # 3.21.2 — מדידת פריסה במכשיר — 2026-11-28
 
 - Q-67: on an installed iPhone, רישום still shows the page shifted down and a band over the tab labels (3.21.1 did
