@@ -69,6 +69,7 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 - 3.21.0 LIVE (club #68, containing #65 #66 #67; Cloudflare green). #66 and #67 stay open on GitHub though their commits are in main: close them, no merge needed.
 - fixes NEXT (2026-11-28 19:55): Q-67 shipped as 3.21.2; the bug did not appear on a fresh load, suspect the keyboard (picker search) leaving iOS scrolled. Waiting for the owner's repro step. Q-68 = club #72 (no version bump). fixes NEXT: a 3.22.0 release PR on top of #72 (version bump + CHANGES.md), so installed apps actually receive Q-68: the service worker keys the app cache by version. Q-65 and Q-66 merged; Q-65 did not fix the device bug.
 - fixes 2026-11-28: Q-68 = club #72 (no migration). Stopping; waiting for the Q-67 repro step.
+- fixes 2026-11-28: #72 merged. 3.22.0 = club #73 (bump + CHANGES.md, on main 3864d7d), 639/0/1. Rollback tag rollback-3.21.2 -> 3864d7d (command in #73). Stopping.
 - fixes 2026-11-28: Q-67 = club #71 (3.21.2, probe only). Rollback tag rollback-3.21.1 -> 67b6902 (command in #71). After it is live and the owner opened רישום: read client_errors (name = LayoutProbe) and write the fix. Stopping.
 - fixes 2026-11-28: #66 and #67 closed. Q-65 = club #69 (3.21.1), not reproduced in Chromium; defensive fix, owner confirms on the phone. Rollback tag rollback-3.21.0 -> 9c8da9b (command in #69). Next: Q-66.
 - fixes 2026-11-28: Q-66 = demo #198 (free-tier check) + club #70 (FINDINGS.md). Stopping.
