@@ -163,12 +163,36 @@
     writeJson(SENT_KEY, sent);
   }
 
+  // Q-67: the layout probe's report (app.js runLayoutProbe), on an installed app only. The server's own kinds are
+  // kept (no migration): kind "error", name "LayoutProbe", file "app.js". The message is the probe's numbers in
+  // short ASCII (sizes and positions in CSS px, nothing a member typed); the fingerprint is per screen, so the
+  // one-per-fingerprint-a-day rule makes it one report per tab a day.
+  function describeLayout(screen, message) {
+    var s = SCREENS[screen] ? screen : "other";
+    return {
+      p_app_version: appVersion(),
+      p_screen: s,
+      p_kind: "error",
+      p_name: "LayoutProbe",
+      p_message: sanitize(message),
+      p_file: "app.js",
+      p_line: null,
+      p_col: null,
+      p_fp: fnv1a("layout_probe|" + s),
+    };
+  }
+  function reportLayout(screen, message) {
+    try { return send(describeLayout(screen, message)); } catch (e) { return Promise.resolve(false); }
+  }
+
   // Returns a promise that always resolves (to whether a report was sent).
   function report(kind, err, info) {
+    try { return send(describe(kind, err, info)); } catch (e) { return Promise.resolve(false); }
+  }
+  function send(r) {
     try {
       if (!isOn()) return Promise.resolve(false);
       if (sentThisPage >= PAGE_CAP) return Promise.resolve(false);
-      var r = describe(kind, err, info);
       if (seenThisPage[r.p_fp]) return Promise.resolve(false);
       if (readJson(SENT_KEY, {})[r.p_fp] === today()) return Promise.resolve(false);
       seenThisPage[r.p_fp] = true;
@@ -214,6 +238,6 @@
     setTimeout(function () { flush(); }, 0);
   }
 
-  global.HaimuniaErrors = Object.freeze({ report: report, describe: describe, sanitize: sanitize, flush: flush });
+  global.HaimuniaErrors = Object.freeze({ report: report, describe: describe, sanitize: sanitize, flush: flush, reportLayout: reportLayout, describeLayout: describeLayout });
   install();
 })(typeof window !== "undefined" ? window : globalThis);

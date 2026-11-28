@@ -1,3 +1,13 @@
+# 3.21.2 — מדידת פריסה במכשיר — 2026-11-28
+
+- Q-67: on an installed iPhone, רישום still shows the page shifted down and a band over the tab labels (3.21.1 did
+  not fix it, and no emulation reproduces it). This release does not guess a fix: it measures. On an installed app
+  only, shortly after each tab renders, the app checks whether the tab bar sits on the screen's bottom edge, whether
+  the header sits where the safe area says, and whether anything covers a tab label. Only if something is wrong it
+  sends one anonymous report (sizes and positions in CSS pixels, nothing a member typed), at most one per tab a day,
+  through the existing error reports, and not at all when usage counting is off.
+- No IndexedDB change.
+
 # 3.21.1 — סרגל הלשוניות בגובה אחיד — 2026-11-28
 
 - Q-65: on an installed iPhone the bottom tab bar was about 58pt taller on רישום than on התקדמות, with an empty

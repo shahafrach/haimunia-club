@@ -15,7 +15,7 @@ let barWeight = 20;
 // Single source of truth for the app version. After bumping this, run
 // `npm run sync-version` to copy it into SW_VERSION in sw.js — `npm test`
 // fails if the two drift apart.
-const APP_VERSION = "3.21.1";
+const APP_VERSION = "3.21.2";
 
 // A movement typed into the WOD builder that isn't in the built-in list
 // above - persisted (see WODTAGSTORE), same "custom X" pattern as
@@ -6917,6 +6917,7 @@ function render() {
     // requiring every future dynamically-rendered dialog to remember to
     // reserve a permanent DOM node just to be observable.
     if (typeof syncAppDialogHistoryState === "function") syncAppDialogHistoryState();
+    scheduleLayoutProbe();
   } catch (err) {
     console.error("post-render error:", err);
   }
@@ -8169,6 +8170,76 @@ document.addEventListener("visibilitychange", () => {
 // never fires this event at all, so there the banner simply never appears.
 let deferredInstallPrompt = null;
 const INSTALL_DISMISS_KEY = "haimunia:installDismissed";
+
+// ---- Q-67: the layout probe (installed app only, measures; does not fix) ----
+// On an installed iPhone (3.21.1) רישום was shifted ~90pt down with a lighter band over the tab labels, and no
+// emulation reproduced it. So the app measures itself: once per tab per page load, shortly after the tab renders,
+// on an installed app only, and reports ONE anonymous line (HaimuniaErrors.reportLayout: kind "error", name
+// "LayoutProbe", at most one per tab a day, off when usage counting is off) - but only if something is wrong:
+//   t  the tab bar's bottom is more than 2px from the viewport's bottom
+//   h  at the top of the page, the header sits more than 40px below the safe area (a healthy header sits 0-20px
+//      below it; the reported shift was ~90pt)
+//   c  something other than the tab bar is over a tab label
+// The line is sizes and positions in CSS px and a few element ids; nothing a member typed.
+const layoutProbeDone = {};
+function scheduleLayoutProbe() {
+  if (!isStandalone() || layoutProbeDone[tab]) return;
+  const t = tab;
+  layoutProbeDone[t] = true;
+  setTimeout(() => {
+    try {
+      // Moved on before it settled, or a sheet is open over the page (it would be "over the labels"): next time.
+      if (tab !== t || document.querySelector(".modal-overlay.open")) { layoutProbeDone[t] = false; return; }
+      const r = measureLayout();
+      if (r.why.length && window.HaimuniaErrors && typeof window.HaimuniaErrors.reportLayout === "function") {
+        window.HaimuniaErrors.reportLayout(t, r.line);
+      }
+    } catch (e) { /* a probe never gets in the way */ }
+  }, 900);
+}
+function measureLayout() {
+  const n = (v) => (Number.isFinite(v) ? Math.round(v) : "x");
+  const box = (el) => { if (!el || !el.getClientRects().length) return "-"; const b = el.getBoundingClientRect(); return n(b.top) + "/" + n(b.bottom); };
+  const code = (el) => { if (!el) return "none"; const id = el.id || (typeof el.className === "string" ? el.className.split(/\s+/)[0] : "") || el.tagName; return String(id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 14) || "el"; };
+  let probe = document.getElementById("layoutProbeEnv");
+  if (!probe) {
+    probe = document.createElement("div");
+    probe.id = "layoutProbeEnv";
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.cssText = "position:fixed; top:0; left:0; width:0; height:0; visibility:hidden; pointer-events:none; padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);";
+    document.body.appendChild(probe);
+  }
+  const cs = getComputedStyle(probe);
+  const safeTop = parseFloat(cs.paddingTop) || 0, safeBottom = parseFloat(cs.paddingBottom) || 0;
+  const vv = window.visualViewport;
+  const wrap = document.getElementById("bottomNavWrap"), bar = document.getElementById("bottomTabBar");
+  const header = document.querySelector("#app .header") || document.querySelector(".header");
+  const kids = wrap ? [...wrap.children].filter((c) => c !== bar && c.getClientRects().length && c.getBoundingClientRect().height > 0)
+    .map((c) => code(c).slice(0, 6) + n(c.getBoundingClientRect().height)).join(",") : "";
+  const why = [];
+  const vh = window.innerHeight;
+  const barBox = bar && bar.getClientRects().length ? bar.getBoundingClientRect() : null;
+  if (barBox && Math.abs(barBox.bottom - vh) > 2) why.push("t");
+  if (header && window.scrollY <= 2 && header.getClientRects().length && header.getBoundingClientRect().top - safeTop > 40) why.push("h");
+  let hit = "tb";
+  if (bar) {
+    for (const btn of bar.querySelectorAll(".tabbtn")) {
+      const label = btn.querySelector("span:last-child"), b = btn.getBoundingClientRect();
+      const lb = label && label.getBoundingClientRect();
+      const x = lb && lb.width > 2 ? lb.left + lb.width / 2 : b.left + b.width / 2;
+      const y = lb && lb.width > 2 ? lb.top + lb.height / 2 : b.bottom - 8;
+      const at = document.elementFromPoint(x, y);
+      if (at && !bar.contains(at)) { hit = code(at); why.push("c"); break; }
+    }
+  }
+  const root = getComputedStyle(document.documentElement);
+  const line = "v" + n(window.innerWidth) + "x" + n(vh) + " vv" + (vv ? n(vv.height) + "/" + n(vv.offsetTop) : "-") +
+    " sy" + n(window.scrollY) + " sh" + n(document.documentElement.scrollHeight) + " sa" + n(safeTop) + "/" + n(safeBottom) +
+    " z" + (typeof pageZoom === "function" ? Math.round(pageZoom() * 100) : "x") + " fs" + n(parseFloat(root.fontSize)) + " ts" + (textScalePref === "large" ? "l" : "n") +
+    " ap" + box(document.getElementById("app")) + " hd" + box(header) + " nw" + box(wrap) + " tb" + box(bar) +
+    " k" + (kids || "-") + " hit" + hit + " why" + (why.join("") || "-");
+  return { why, line };
+}
 
 function isStandalone() {
   return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
