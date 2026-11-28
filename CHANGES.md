@@ -1,3 +1,11 @@
+# 3.21.1 — סרגל הלשוניות בגובה אחיד — 2026-11-28
+
+- Q-65: on an installed iPhone the bottom tab bar was about 58pt taller on רישום than on התקדמות, with an empty
+  dark band under the labels. The bar's size is now fixed for every tab and screen: 68px plus the home-indicator
+  area, never taller, and the icons and labels sit in the 68px above the home indicator. Not reproducible in
+  desktop Chromium, so it is confirmed on the phone, not here.
+- No IndexedDB change.
+
 # 3.21.0 — מסכים צרים, ליטוש ויזואלי וניקוי קוד — 2026-11-20
 
 - Q-63 (P0): on a 320px phone the −/+ steppers no longer sit under the save bar (a tap on + could tick
