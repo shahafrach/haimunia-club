@@ -316,7 +316,13 @@
     }).join("") + "</div>";
   }
   function postHtml(r, staff) {
-    var del = staff ? moreMenu("פוסט", '<button class="chip-btn danger" data-club="del-post" data-id="' + esc(r.post_id) + '">מחיקת הפוסט</button>') : "";
+    // Q-68: the member's own post offers its line (add, edit, remove); staff keep the delete. One "⋯" menu.
+    var mine = !!r.author_id && r.author_id === info().userId;
+    var hasLine = !!lineOf(r);
+    var items = (mine ? '<button class="chip-btn" data-club="edit-line" data-id="' + esc(r.post_id) + '">' + (hasLine ? "עריכת המשפט" : "הוספת משפט") + "</button>" +
+      (hasLine ? '<button class="chip-btn" data-club="clear-line" data-id="' + esc(r.post_id) + '">הסרת המשפט</button>' : "") : "") +
+      (staff ? '<button class="chip-btn danger" data-club="del-post" data-id="' + esc(r.post_id) + '">מחיקת הפוסט</button>' : "");
+    var del = items ? moreMenu("פוסט", items) : "";
     return '<article class="card" style="margin-bottom:10px;" aria-label="' + esc("פוסט של " + (r.author_name || "חבר/ה")) + '">' +
       '<div class="who" style="margin:0 0 8px;"><div class="who-avatar" aria-hidden="true">' + esc(r.author_emoji || "🙂") + "</div>" +
       '<div style="flex:1; min-width:0;"><div class="who-name">' + name(r.author_name) + '</div><div class="who-sub">' + esc(when(r.published_at)) + "</div></div></div>" +
@@ -569,6 +575,66 @@
   }
   // Q-43: what is shared, and the default for the save bar's "לשתף במועדון" box, live in Settings > מועדון.
 
+  // ---- Q-68: the member's own line on a shared post ------------------------------------------------
+  // One optional line ("סוף סוף שברתי שיא 💪"), at most 140 characters, plain text. It is the post's `body`, which
+  // the author may already update under RLS (posts_update_self; body is not a moderated field), so no server
+  // change. It is written ONLY here, by id: the day post's upsert never sends body, so a later set cannot
+  // overwrite it. On a PR post, body already carries pr_share's note; the line goes on the next line after it.
+  var LINE_MAX = 140;
+  function cleanLine(text) {
+    return String(text == null ? "" : text).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, LINE_MAX);
+  }
+  function prNote(entryId) { var r = prRec(entryId); return r ? "שיא אישי ב" + r.name + ": +" + r.pct + "%" : ""; }
+  /** The member's line inside a post's body (after the note on a PR post). */
+  function lineOf(post) {
+    var b = String((post && post.body) || "");
+    if (post && post.post_type === "POST_PR") { var i = b.indexOf("\n"); return i >= 0 ? b.slice(i + 1) : ""; }
+    return b;
+  }
+  /** The body to write: the PR note kept, the line after it; an empty line clears it. */
+  function bodyWith(postType, note, line) {
+    var t = cleanLine(line);
+    if (postType === "POST_PR") return t ? (note ? note + "\n" + t : t) : (note || null);
+    return t || null;
+  }
+  async function writeBody(c, id, body) {
+    var r = await c.from("workout_posts").update({ body: body }).eq("id", id).select("id");
+    if (r.error) throw r.error;
+    if (!r.data || !r.data.length) throw new Error("not updated");
+    C.feed.loaded = false;
+    again();
+  }
+  function settle(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
+  /** At share time: target { kind: "day", day } or { kind: "pr", entryId }. Waits for the share it follows. */
+  async function setLine(target, line) {
+    if (!available() || !target) return false;
+    try {
+      var c = await client();
+      var key = target.kind === "pr" ? prKey(target.entryId) : dayKey(target.day);
+      var id = null;
+      for (var i = 0; i < 12 && !id; i++) {
+        if (target.kind !== "pr" && posting[target.day]) { await settle(250); continue; }
+        id = await myPostId(c, key);
+        if (!id) await settle(400);
+      }
+      if (!id) throw new Error("no post yet");
+      await writeBody(c, id, target.kind === "pr" ? bodyWith("POST_PR", prNote(target.entryId), line) : bodyWith("POST_DAY", "", line));
+      return true;
+    } catch (e) { failToast("המשפט לא נשמר במועדון הפעם. אפשר לנסות שוב מהפוסט במועדון."); return false; }
+  }
+  /** From the feed: the member's own post, by id. */
+  async function editLine(postId, line) {
+    var row = C.feed.rows.find(function (r) { return r.post_id === postId; });
+    if (!row || !available()) return false;
+    try {
+      var note = row.post_type === "POST_PR" ? String(row.body || "").split("\n")[0] : "";
+      var body = bodyWith(row.post_type, note, line);
+      await writeBody(await client(), postId, body);
+      row.body = body;
+      return true;
+    } catch (e) { failToast("המשפט לא נשמר הפעם. נסו שוב."); return false; }
+  }
+
   // ---- Events -----------------------------------------------------------------------
   function onClick(e) {
     var t = e.target.closest && e.target.closest("[data-club]");
@@ -579,6 +645,11 @@
     else if (a === "retry") { C.feed.error = false; C.ann.error = false; again(); }
     else if (a === "pin") setPinned(id, t.getAttribute("data-pinned") === "1");
     else if (a === "del-ann") askConfirm({ title: "מחיקת הודעה", message: "ההודעה תימחק לכל המועדון.", confirmLabel: "מחיקה", payload: { op: "delete-announcement", id: id } });
+    else if (a === "edit-line") {
+      var row = C.feed.rows.find(function (r) { return r.post_id === id; });
+      if (row && typeof openClubLineSheet === "function") openClubLineSheet({ initial: lineOf(row), onSave: function (text) { return editLine(id, text); } }); // eslint-disable-line no-undef
+    }
+    else if (a === "clear-line") editLine(id, "");
     else if (a === "del-post") askConfirm({ title: "מחיקת פוסט", message: "הפוסט יימחק לכל המועדון.", confirmLabel: "מחיקה", payload: { op: "delete-post", id: id } });
     else if (a === "rm-member") askConfirm({ title: "הסרת חבר/ה", message: (t.getAttribute("data-name") || "החבר/ה") + " יוסר/ו מהמועדון, והפוסטים שלהם יימחקו.", confirmLabel: "הסרה", payload: { op: "remove-member", id: id } });
     else if (a === "rotate") askConfirm({ title: "קישור הצטרפות חדש", message: "הקישור הנוכחי יפסיק לעבוד ולא יהיה אפשר לשחזר אותו.", confirmLabel: "יצירת קישור חדש", payload: { op: "rotate" } });
@@ -623,5 +694,5 @@
 
   window.haimuniaClub = { init: init, available: available, renderTab: renderTab, runConfirmed: runConfirmed, refresh: refresh,
     postDay: postDay, postPr: postPr, removePr: removePr, restorePr: restorePr, dayPostRow: dayPostRow, sharingOn: sharingOn,
-    isShared: isShared, setShared: setShared };
+    isShared: isShared, setShared: setShared, setLine: setLine, editLine: editLine, lineOf: lineOf, cleanLine: cleanLine, LINE_MAX: LINE_MAX };
 })();
