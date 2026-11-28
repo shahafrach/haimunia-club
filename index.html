@@ -978,6 +978,12 @@
   @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
     body[data-scene] .tabbar{ background:var(--p-081523-a96); }
   }
+  /* Q-65 (owner, installed iPhone, 3.21.0): the bar was ~58pt taller on רישום than on התקדמות, with an empty dark
+     band under the labels. Not reproducible in Chromium (102px = 68 + 34 on every tab, with the safe area, standalone
+     and iOS text sizes emulated), so the cause is a WebKit layout difference. The bar's size is therefore fixed here,
+     by id, for every tab and screen: exactly 68px plus the safe area, never taller (max-height, overflow:hidden), and
+     the safe area is padding, so the icons and labels centre in the 68px above the home indicator. */
+  #bottomTabBar{ box-sizing:border-box; flex:none; height:calc(68px + env(safe-area-inset-bottom,0px)); max-height:calc(68px + env(safe-area-inset-bottom,0px)); min-height:0; padding-block:0 env(safe-area-inset-bottom,0px); align-items:center; overflow:hidden; }
   body[data-scene] .tabbtn{ padding-block:6px; color:var(--p-ffffff-a78); }
   /* color:#FF8F6B, not --club-coral(=--energy, #E85D3D) directly: same
      fill-vs-text-token issue fixed twice already this session
