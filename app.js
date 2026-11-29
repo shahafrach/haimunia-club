@@ -15,7 +15,7 @@ let barWeight = 20;
 // Single source of truth for the app version. After bumping this, run
 // `npm run sync-version` to copy it into SW_VERSION in sw.js — `npm test`
 // fails if the two drift apart.
-const APP_VERSION = "3.22.1";
+const APP_VERSION = "3.23.0";
 
 // A movement typed into the WOD builder that isn't in the built-in list
 // above - persisted (see WODTAGSTORE), same "custom X" pattern as
@@ -2421,7 +2421,7 @@ async function saveSet(sanityConfirmed) {
     }
   }
   // A new entry is a workout logged; correcting an old one is not.
-  if (!existing) countUsage("workout_logged");
+  if (!existing) countWorkoutLogged();
   if (!existing && entry) {
     const shareMov = movementById(entry.exerciseId);
     askClubShare(entry, shareMov ? `${shareMov.name} — ${celebrationLabel}` : celebrationLabel, celebratePR ? prDetail : null);
@@ -3117,6 +3117,12 @@ function saveUserName(name) {
   closeWelcomeModal();
   renderUserGreeting();
 }
+// Q-70: the name typed on the join screen is the app's name for the member too (no welcome sheet any more).
+function setMemberName(name) {
+  userName = cleanStr(name, LIMITS.nameLen);
+  dbSetSetting(USER_NAME_KEY, userName).catch(noteStorageError);
+  renderUserGreeting();
+}
 function saveBoxStartDate(v) {
   const cleaned = v ? cleanISODate(v) : null;
   const today = todayISO();
@@ -3786,7 +3792,12 @@ async function clearAllData() {
   // doing anything the member could see - exactly the moment back doing
   // nothing is most confusing. Close Settings first; closeSettings() is
   // already a safe no-op if it wasn't the one that triggered this.
-  if (userName === null) { closeSettings(); openWelcomeModal(); }
+  // Q-70: with connected mode the first run is the three choices (connect.js), not the welcome sheet.
+  if (userName === null) {
+    closeSettings();
+    if (window.haimuniaConnect && window.haimuniaConnect.enabled()) window.haimuniaConnect.openFirstRun();
+    else openWelcomeModal();
+  }
 }
 
 // ---------- WOD helpers & actions ----------
@@ -4393,7 +4404,7 @@ async function saveWod(sanityConfirmed) {
       `נשמר: ${w.name} — ${formatWodEntry(entry)}`);
   }
   // Same rule as saveSet(): a new result counts, an edit does not.
-  if (!existing) countUsage("workout_logged");
+  if (!existing) countWorkoutLogged();
   if (!existing && entry) askClubShare(entry, `${w.name} — ${formatWodEntry(entry)}`, null);
   else shareDayToClub(entry && entry.date);
   } finally { savingWod = false; }
@@ -4962,6 +4973,21 @@ function renderInstallCard() {
       ${steps}
     </details>`;
 }
+// Q-70: the recovery card (username + code) is the way back into the account on a new phone. Until it is saved it
+// comes back every session; "אחר כך" hides it until the app is opened again. Out of the way while logging a set.
+let recoveryNudgeLater = false;
+function renderRecoveryNudge() {
+  const c = window.haimuniaConnect;
+  if (recoveryNudgeLater || movementExplicitlyChosen || !c || typeof c.needsRecoverySave !== "function" || !c.needsRecoverySave()) return "";
+  return `<div class="card recovery-nudge" id="recoveryNudge" role="region" aria-labelledby="recoveryNudgeTitle">
+      <div class="recovery-nudge-title" id="recoveryNudgeTitle">שמרו קוד לביטחון</div>
+      <div class="recovery-nudge-sub">כרטיס השחזור: שם המשתמש והקוד. איתו נכנסים לחשבון בטלפון חדש.</div>
+      <div class="recovery-nudge-row">
+        <button class="btn-secondary" data-action="open-recovery-card">שמירת הכרטיס</button>
+        <button class="link-btn link-btn--tap" data-action="recovery-nudge-later">אחר כך</button>
+      </div>
+    </div>`;
+}
 // Q-49: not in a club yet: the join code field, the one join component (src/connect.js), below the day's list.
 function renderJoinCard() {
   if (!window.haimuniaJoin || !window.haimuniaConnect || !window.haimuniaConnect.enabled()) return "";
@@ -5033,6 +5059,7 @@ function renderLogTab() {
       ${dateChipHtml("log", logDate)}
       ${isToday ? "" : `<button data-action="reset-log-date" class="link-btn link-btn--tap">חזרה להיום</button>`}
     </div>
+    ${renderRecoveryNudge()}
     ${renderInstallCard()}
 
     ${movementExplicitlyChosen ? "" : `
@@ -6768,6 +6795,16 @@ function findFieldByIdentity(key) {
 // save. With counting switched off, or no network, it does nothing at all.
 function countUsage(event, screen) {
   try { if (window.HaimuniaUsage) window.HaimuniaUsage.count(event, screen); } catch (e) { /* counting never breaks the app */ }
+}
+// Q-70: the first workout ever logged on this device is the funnel's last step, counted once.
+const FIRST_WORKOUT_COUNTED_KEY = "haimunia:firstWorkoutCounted";
+function countWorkoutLogged() {
+  countUsage("workout_logged");
+  try {
+    if (localStorage.getItem(FIRST_WORKOUT_COUNTED_KEY) === "1") return;
+    localStorage.setItem(FIRST_WORKOUT_COUNTED_KEY, "1");
+  } catch (e) { return; }
+  countUsage("first_workout_logged");
 }
 // Counted where the screen is drawn rather than at each of the several
 // places that set `tab`, so no route to a screen can be missed.
@@ -8565,6 +8602,8 @@ document.addEventListener("click", (e) => {
   if (action === "reload-app") { applyUpdate(); }
   else if (action === "check-update") { checkForUpdate(); }
   else if (action === "install-app") { installApp(); }
+  else if (action === "open-recovery-card") { if (window.haimuniaConnect && window.haimuniaConnect.openRecoveryCard) window.haimuniaConnect.openRecoveryCard(); }
+  else if (action === "recovery-nudge-later") { recoveryNudgeLater = true; render(); }
   else if (action === "dismiss-install-hint") { dismissInstallBanner(); }
   else if (action === "dismiss-ios-install-hint") { dismissIOSInstallBanner(); }
   else if (action === "ios-install-expand") { iosInstallExpandedFor = iosInstallDockKey(); syncIOSInstallDock(); }
@@ -9206,10 +9245,14 @@ async function init() {
   // boot too. isFreshInstall already excludes anyone with real data; a
   // grandfathered member can still set a name any time via Settings' edit
   // icon (openWelcomeModal(true)).
-  if (maybeOfferFirstImport()) { /* F-001: the import comes first; "start fresh" opens the welcome sheet */ }
   // Q-37: a short join link opened in Safari shows the code and the install steps; the welcome sheet would
   // cover them, and the name typed into a Safari tab would not reach the installed app anyway.
-  else if (window.haimuniaConnect && window.haimuniaConnect.opensInstall()) { /* connect.js shows the code screen */ }
+  if (window.haimuniaConnect && window.haimuniaConnect.opensInstall()) { /* connect.js shows the code screen */ }
+  // Q-70: a fresh device opens on the three choices (join, an account, without the club). The name is asked on
+  // the join screen, the old log on screen 4, the start date in Settings. No welcome sheet, no import sheet first.
+  else if (isFreshInstall && window.haimuniaConnect && window.haimuniaConnect.enabled()) { window.haimuniaConnect.openFirstRun(); }
+  // Without connected mode (no cloud config): the earlier first run.
+  else if (maybeOfferFirstImport()) { /* F-001: the import comes first; "start fresh" opens the welcome sheet */ }
   else if (userName === null && isFreshInstall) openWelcomeModal();
   else whatsNewToastOnce();
 

@@ -217,3 +217,16 @@ export function showCalendarMonth(window, iso) {
     window.document.querySelector(`[data-action='${action}']`).click();
   }
 }
+
+// Q-70: a fresh device opens on the first-run sheet (connect.js "start": join, an account, without the club), and
+// while it is open a celebration waits behind it, as behind any sheet. A test about something else answers it the
+// way an offline member does: "המשך בלי מועדון", then screen 4's "אין לי".
+export async function skipFirstRun(window) {
+  const overlay = window.document.getElementById("connectOverlay");
+  try { await waitFor(() => overlay.classList.contains("open"), 1000); } catch (e) { return; }
+  const off = window.document.querySelector("#connectBody [data-connect='offline']");
+  if (off) off.click();
+  const skip = window.document.querySelector("#connectBody [data-connect='restore-skip']");
+  if (skip) skip.click();
+  if (overlay.classList.contains("open")) window.haimuniaConnect.close();
+}

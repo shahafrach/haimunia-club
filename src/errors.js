@@ -184,6 +184,18 @@
   function reportLayout(screen, message) {
     try { return send(describeLayout(screen, message)); } catch (e) { return Promise.resolve(false); }
   }
+  // Q-70: the same shape for the invite handoff check (connect.js probeHandoff): name "HandoffProbe", one short
+  // ASCII line ("c1 ios17.05 ios"), a fingerprint of its own. No account, no code, nothing typed.
+  function describeProbe(name, screen, message) {
+    var r = describeLayout(screen, message);
+    var n = /^[A-Za-z]{1,40}$/.test(String(name || "")) ? String(name) : "Probe";
+    r.p_name = n;
+    r.p_fp = fnv1a("probe|" + n + "|" + r.p_screen);
+    return r;
+  }
+  function reportProbe(name, screen, message) {
+    try { return send(describeProbe(name, screen, message)); } catch (e) { return Promise.resolve(false); }
+  }
 
   // Returns a promise that always resolves (to whether a report was sent).
   function report(kind, err, info) {
@@ -238,6 +250,6 @@
     setTimeout(function () { flush(); }, 0);
   }
 
-  global.HaimuniaErrors = Object.freeze({ report: report, describe: describe, sanitize: sanitize, flush: flush, reportLayout: reportLayout, describeLayout: describeLayout });
+  global.HaimuniaErrors = Object.freeze({ report: report, describe: describe, sanitize: sanitize, flush: flush, reportLayout: reportLayout, describeLayout: describeLayout, reportProbe: reportProbe, describeProbe: describeProbe });
   install();
 })(typeof window !== "undefined" ? window : globalThis);

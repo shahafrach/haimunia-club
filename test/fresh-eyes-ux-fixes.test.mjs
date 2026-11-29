@@ -220,9 +220,11 @@ test("real-user report: wiping all data from inside Settings does not leave Sett
   assert.equal(window.document.getElementById("settingsOverlay").classList.contains("open"), true);
 
   await window.clearAllData();
+  // Q-70: the first run is the three choices (the connect sheet), opened once its settings are read.
+  await new Promise((r) => setTimeout(r, 100));
 
   const openOverlays = [...window.document.querySelectorAll(".modal-overlay.open")].map((el) => el.id);
   assert.equal(openOverlays.length, 1, `exactly one dialog should be open, found: ${openOverlays.join(", ") || "(none)"}`);
-  assert.equal(window.document.getElementById("welcomeOverlay").classList.contains("open"), true, "Welcome is the one dialog that should be open, since the name was just wiped");
+  assert.equal(window.document.getElementById("connectOverlay").classList.contains("open"), true, "the first-run sheet is the one dialog that should be open, since everything was just wiped");
   assert.equal(window.document.getElementById("settingsOverlay").classList.contains("open"), false, "Settings must have been closed, not left open underneath");
 });

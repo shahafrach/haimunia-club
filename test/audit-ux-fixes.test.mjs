@@ -3,7 +3,7 @@
 // Chromium instead - jsdom has no layout - and recorded in the PR.
 import { test } from "node:test";
 import assert from "node:assert";
-import { bootApp, waitFor } from "./helpers/boot.mjs";
+import { bootApp, waitFor, skipFirstRun } from "./helpers/boot.mjs";
 
 const isoToday = (window) => {
   const d = new window.Date();
@@ -52,20 +52,20 @@ test("11: what's new (Settings > מתקדם) opens the release notes even when n
   assert.doesNotMatch(window.document.body.textContent, /אין התראות חדשות/, "no toast naming a thing the button is not");
 });
 
-test("12: the welcome sheet says usage is counted and links to the setting", async () => {
+test("12 (Q-70): the first screen says usage is counted and links to the setting", async () => {
   const window = await bootApp();
   const doc = window.document;
-  assert.ok(doc.getElementById("welcomeOverlay").classList.contains("open"));
-  const note = doc.getElementById("welcomeUsageNote");
+  await waitFor(() => doc.getElementById("connectOverlay").classList.contains("open"));
+  const note = doc.getElementById("connectUsageNote");
   assert.match(note.textContent, /סופרת שימוש בלי שם ובלי פרטים מהאימונים/);
   note.querySelector("[data-action='open-usage-setting']").click();
   const settings = doc.getElementById("settingsOverlay");
-  assert.ok(settings.classList.contains("open"), "settings open over the welcome sheet");
+  assert.ok(settings.classList.contains("open"), "settings open over the first-run sheet");
   assert.ok(settings.classList.contains("above-welcome"));
   assert.ok(doc.getElementById("usageSettingsBlock").querySelector("#usageCountingRow"), "the block holds the on/off switch");
   window.closeSettings();
   assert.ok(!settings.classList.contains("above-welcome"));
-  assert.ok(doc.getElementById("welcomeOverlay").classList.contains("open"), "the welcome sheet is still there to finish");
+  assert.ok(doc.getElementById("connectOverlay").classList.contains("open"), "the first-run sheet is still there to finish");
 });
 
 test("17: Escape closes the optional tour", async () => {
@@ -79,7 +79,10 @@ test("17: Escape closes the optional tour", async () => {
 });
 
 test("17: the welcome sheet still cannot be dismissed with Escape", async () => {
+  // Q-70: the welcome sheet is the first run only without connected mode; opened by hand here.
   const window = await bootApp();
+  await skipFirstRun(window);
+  window.openWelcomeModal();
   const ov = window.document.getElementById("welcomeOverlay");
   window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   assert.ok(ov.classList.contains("open"));

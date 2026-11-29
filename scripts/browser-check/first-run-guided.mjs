@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Q-42: the guided first run on a 375px phone, at normal and at 200% text (CSS zoom 2, as in
-// join-code-screens.mjs): the import sheet, the code-first screen with its "אפשרויות נוספות" fold, the install
+// join-code-screens.mjs): Q-70's three choices and its name-and-code screen (the full first run is onboarding.mjs), the install
 // screen for iOS 26 Safari, WhatsApp's in-app browser and Samsung Internet, and the restore offer. Each must
 // fit with no sideways scroll, every control at least 44px tall, nothing cut. Local only; nothing leaves the
 // origin (lib/mockCloud.mjs).
@@ -51,22 +51,19 @@ async function screen(page, tag, name, scope) {
 for (const scale of [1, 2]) {
   const tag = scale === 1 ? "100%" : "200%";
   {
-    // A + B: installed app, fresh: the import sheet, then (after "אני חדש/ה כאן" and the name) the code screen.
+    // A + B (Q-70): installed app, fresh: the three choices first (no import sheet, no welcome sheet), then the name.
     const { context, page, errors } = await newPage(scale, UA.ios26, { standalone: true });
     await page.goto(target.url, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => document.getElementById("firstImportOverlay")?.classList.contains("open"), null, { timeout: 15000 });
-    await screen(page, tag, "A. import sheet", "#firstImportOverlay .modal-list");
-    if (scale === 1) await page.screenshot({ path: `${SHOTS}/q42-A-import.png` }).catch(() => {});
-    await page.click("[data-action='first-import-fresh']");
-    await page.waitForFunction(() => document.getElementById("welcomeOverlay")?.classList.contains("open"));
-    await page.fill("#welcomeNameInput", "בדיקה");
-    await page.click("[data-action='save-user-name']");
-    await page.waitForSelector("#connectMoreOptions");
+    await page.waitForSelector("#connectOverlay.open [data-connect='go-join-name']", { timeout: 15000 });
+    const gates = await page.evaluate(() => ["firstImportOverlay", "welcomeOverlay"].filter((id) => document.getElementById(id)?.classList.contains("open")));
+    check(`[${tag}] A. no import or welcome sheet before the choices`, gates.length === 0, gates.join(","));
     const primaries = await page.evaluate(() => document.querySelectorAll("#connectBody button.save-btn, #connectBody button[type=submit]").length);
-    check(`[${tag}] B. code screen: one primary button`, primaries === 1, String(primaries));
-    await screen(page, tag, "B. code screen, folded", "#connectBody");
-    await page.click("#connectMoreOptions > summary");
-    await screen(page, tag, "B. code screen, options open", "#connectBody");
+    check(`[${tag}] A. three choices: one primary button`, primaries === 1, String(primaries));
+    await screen(page, tag, "A. three choices", "#connectBody");
+    if (scale === 1) await page.screenshot({ path: `${SHOTS}/q42-A-start.png` }).catch(() => {});
+    await page.click("[data-connect='go-join-name']");
+    await page.waitForSelector("#connect-displayName");
+    await screen(page, tag, "B. the name and the code", "#connectBody");
     if (scale === 1) await page.screenshot({ path: `${SHOTS}/q42-B-code.png` }).catch(() => {});
     // D: the restore offer.
     await page.evaluate(() => window.haimuniaConnect.open("restore-offer"));

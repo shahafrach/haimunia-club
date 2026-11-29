@@ -50,7 +50,10 @@ for (const scale of [1, 2]) {
   {
     const { context, page, errors } = await newPage(scale, true);
     await page.goto(target.url, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => document.getElementById("firstImportOverlay")?.classList.contains("open"), null, { timeout: 15000 });
+    // Q-70: the installed app's first launch opens on the three choices (screen 4 holds the old log); the import
+    // sheet and its sign-in note now appear only without connected mode, so the note is checked by opening it.
+    await page.waitForSelector("#connectOverlay.open [data-connect='go-join-name']", { timeout: 15000 });
+    await page.evaluate(() => { window.haimuniaConnect.close(); window.maybeOfferFirstImport(); });
     const note = await page.evaluate(() => { const b = document.getElementById("firstImportSignIn"); return { shown: !b.hidden, text: b.textContent.trim() }; });
     check(`[${tag}] installed app: the sign-in note is shown`, note.shown && /צריך להיכנס שוב/.test(note.text), JSON.stringify(note));
     const f = await fit(page, "#firstImportOverlay .modal-list");

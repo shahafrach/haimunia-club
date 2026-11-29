@@ -5,7 +5,7 @@
 // of the logic under test.
 import { test } from "node:test";
 import assert from "node:assert";
-import { bootApp } from "./helpers/boot.mjs";
+import { bootApp, waitFor, skipFirstRun } from "./helpers/boot.mjs";
 
 test("compareVersions orders semver-like strings numerically, not lexicographically", async () => {
   const window = await bootApp();
@@ -24,18 +24,20 @@ test("compareVersions orders semver-like strings numerically, not lexicographica
 // something a member has to get past. The fresh-install special-casing this
 // test was originally written to protect (no changelog for someone who has
 // never used the app) is untouched and still asserted.
-test("a fresh install skips the what's-new popup, and nothing opens after the welcome sheet", async () => {
+test("a fresh install skips the what's-new popup, and nothing opens after the first-run sheet", async () => {
   const window = await bootApp();
   // bootApp() starts from a genuinely empty IndexedDB, so this is exactly
   // the fresh-install path init() is meant to special-case.
-  assert.equal(window.document.getElementById("welcomeOverlay").classList.contains("open"), true, "welcome modal should be showing");
+  // Q-70: the first run is the three choices (the connect sheet), not the welcome sheet.
+  await waitFor(() => window.document.getElementById("connectOverlay").classList.contains("open"));
+  assert.equal(window.document.getElementById("welcomeOverlay").classList.contains("open"), false, "no welcome sheet");
   assert.equal(window.document.getElementById("notificationsOverlay").classList.contains("open"), false, "no changelog for someone who's never used the app");
   assert.equal(window.document.getElementById("onboardingOverlay").classList.contains("open"), false, "the explainer is not a gate, before or after");
 
-  window.saveWelcomeForm("בודק");
+  await skipFirstRun(window);
 
   const stillOpen = [...window.document.querySelectorAll(".modal-overlay.open")].map((el) => el.id);
-  assert.deepEqual(stillOpen, [], "nothing may stand between the welcome sheet and the logging screen");
+  assert.deepEqual(stillOpen, [], "nothing may stand between the first-run sheet and the logging screen");
   // Not shown does not mean not offered: the explainer is pulled from Settings > עזרה (Q-48 took its card
   // off the logging screen; §1.5 keeps it in Settings).
   window.openSettings();

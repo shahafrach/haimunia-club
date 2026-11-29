@@ -43,41 +43,40 @@ async function overlayOpen(page, id) {
 }
 
 export async function dismissWelcomeModal(page, name = "בדיקה") {
-  // Bounded wait for the modal to appear. A scenario that legitimately has
-  // no welcome modal (a profile already in IndexedDB) simply times out here
-  // and continues - that is the "not coming" answer, arrived at by waiting
-  // rather than by sampling once.
+  // Q-70: a fresh device opens on the three choices (connect.js "start"), not on the welcome sheet. Scenarios run
+  // offline, so they answer "המשך בלי מועדון", then "אין לי" on screen 4, and the name the welcome sheet used to
+  // ask is set the way the join screen sets it (setMemberName), so greetings read as before. The welcome sheet
+  // branch stays for a build without connected mode, and for callers that open it themselves.
+  // Bounded wait for either first-run sheet to appear. A scenario that legitimately has none (a profile already in
+  // IndexedDB) simply times out here and continues - the "not coming" answer, arrived at by waiting.
+  let which = "";
   try {
-    await page.waitForFunction(
-      () => !!document.getElementById("welcomeOverlay")?.classList.contains("open"),
-      { timeout: WELCOME_APPEAR_MS },
-    );
+    const h = await page.waitForFunction(() => {
+      if (document.querySelector("#connectOverlay.open [data-connect='go-join-name']")) return "start";
+      if (document.getElementById("welcomeOverlay")?.classList.contains("open")) return "welcome";
+      return "";
+    }, null, { timeout: WELCOME_APPEAR_MS });
+    which = await h.jsonValue();
   } catch {
     return;
   }
 
-  await page.fill("#welcomeNameInput", name);
-  await page.click("[data-action='save-user-name']");
-  // Wait for it to be gone rather than sleeping: a slow render must not
-  // leave the overlay swallowing the scenario's next click.
-  await page.waitForFunction(
-    () => !document.getElementById("welcomeOverlay")?.classList.contains("open"),
-    { timeout: 10000 },
-  );
-
-  // First run now also asks once: connect with a username, or stay offline.
-  // Scenarios run offline, so they answer "stay offline".
-  try {
-    await page.waitForSelector("#connectOverlay.open [data-connect='offline']", { state: "attached", timeout: 2000 });
-    // Q-42: "להישאר בלי חיבור" sits under the closed "אפשרויות נוספות" fold; open it as a member would.
-    const fold = page.locator("#connectMoreOptions:not([open]) > summary");
-    if (await fold.count()) await fold.click();
+  if (which === "start") {
     await page.click("#connectOverlay [data-connect='offline']");
+    await page.waitForSelector("#connectOverlay.open [data-connect='restore-skip']", { timeout: 10000 });
+    await page.click("#connectOverlay [data-connect='restore-skip']");
+    await page.waitForFunction(() => !document.getElementById("connectOverlay")?.classList.contains("open"), null, { timeout: 10000 });
+    await page.evaluate((n) => { if (typeof window.setMemberName === "function") window.setMemberName(n); }, name);
+  } else {
+    await page.fill("#welcomeNameInput", name);
+    await page.click("[data-action='save-user-name']");
+    // Wait for it to be gone rather than sleeping: a slow render must not
+    // leave the overlay swallowing the scenario's next click.
     await page.waitForFunction(
-      () => !document.getElementById("connectOverlay")?.classList.contains("open"),
+      () => !document.getElementById("welcomeOverlay")?.classList.contains("open"),
       { timeout: 10000 },
     );
-  } catch { /* no choice dialog: a profile already existed */ }
+  }
 
   if (await overlayOpen(page, "onboardingOverlay")) {
     await page.click("[data-action='close-onboarding']");

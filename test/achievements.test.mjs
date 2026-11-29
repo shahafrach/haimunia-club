@@ -6,10 +6,11 @@
 // or session-count bookkeeping, unlike the streak/session-count badges.
 import { test } from "node:test";
 import assert from "node:assert";
-import { bootApp } from "./helpers/boot.mjs";
+import { bootApp, skipFirstRun } from "./helpers/boot.mjs";
 
 test("logging a set in every PR category earns the well-rounded badge and pops the celebration", async () => {
   const window = await bootApp();
+  await skipFirstRun(window);
   assert.equal(window.isWellRounded(), false, "should not start well-rounded");
 
   const categories = ["Squat", "Deadlift", "Press", "Olympic", "Pull"];
@@ -78,6 +79,7 @@ test("a locked achievement shows its rule as a visible caption (touch screens ne
 
 test("a plain PR with no new badge still celebrates, without a badge grid", async () => {
   const window = await bootApp();
+  await skipFirstRun(window);
   await window.addMovement("Test Plain PR Deadlift", "Deadlift");
   // UX-audit recalibration (design spec 5.3.1, MIN_ENTRIES_BEFORE_PR): a
   // result is only a personal record once there are 3 prior entries for the

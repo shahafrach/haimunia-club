@@ -311,12 +311,14 @@ test("Q-67: the probe runs only on an installed app, and reports only when somet
 // ---- Q-69: the viewport shorter than the screen ----------------------------------------------------------
 // An installed iPhone in portrait: screen 393x852. The layout viewport (innerHeight) is set per test; a "fix"
 // option makes window.scrollTo restore it, as the real fix would on a device where scrolling is enough.
-async function bootInstalled({ innerHeight = 752, fix = false } = {}) {
+async function bootInstalled({ innerHeight = 752, fix = false, cookie = "", ua = "" } = {}) {
   const calls = [];
   const vp = { h: innerHeight, scrolls: 0 };
   const window = await bootApp({
     beforeScripts: (w) => {
       Object.defineProperty(w.navigator, "standalone", { configurable: true, get: () => true });
+      if (cookie) w.document.cookie = cookie;
+      if (ua) Object.defineProperty(w.navigator, "userAgent", { value: ua, configurable: true });
       Object.defineProperty(w, "innerWidth", { configurable: true, get: () => 393 });
       Object.defineProperty(w, "innerHeight", { configurable: true, get: () => vp.h });
       Object.defineProperty(w, "screen", { configurable: true, get: () => ({ width: 393, height: 852 }) });
@@ -334,14 +336,16 @@ async function bootInstalled({ innerHeight = 752, fix = false } = {}) {
     $(window, "[data-action='save-user-name']").click();
     await waitFor(() => !welcome.classList.contains("open"));
   }
-  // The first-run sheets (connect, import) close the way the browser checks close them.
+  // The first-run sheet (Q-70: the three choices, opened once its settings are read) closes the way the browser
+  // checks close it.
+  await waitFor(() => window.document.getElementById("connectOverlay").classList.contains("open"));
   if (window.haimuniaConnect) window.haimuniaConnect.close();
   window.document.querySelectorAll(".modal-overlay.open").forEach((o) => o.classList.remove("open"));
   window.syncBackgroundInert();
   if (window.document.activeElement && window.document.activeElement.blur) window.document.activeElement.blur();
   window.render();
   const probes = () => calls.filter((c) => c.url.endsWith("/rest/v1/rpc/client_error_report") && c.body.p_name === "LayoutProbe");
-  return { window, vp, probes };
+  return { window, vp, probes, calls };
 }
 
 test("Q-69: the viewport meta no longer asks the keyboard to resize the layout; the relayout class exists", () => {
@@ -401,4 +405,34 @@ test("Q-69: a full-height viewport, landscape, or a field with the keyboard up: 
   assert.equal(window.eval("viewportGap()"), 100);
   Object.defineProperty(window, "innerWidth", { configurable: true, get: () => 900 });
   assert.equal(window.eval("viewportGap()"), 0, "landscape is not measured");
+});
+
+// ---- Q-70: did the club code arrive in the installed app? ---------------------------------------------------
+test("Q-70: the handoff check is one HandoffProbe report on the first installed launch: arrived or not, the iOS version", async () => {
+  const { window } = await boot();
+  const r = window.HaimuniaErrors.describeProbe("HandoffProbe", "add", "c1 ios17.50 ios");
+  assert.deepEqual({ k: r.p_kind, n: r.p_name, f: r.p_file, s: r.p_screen, m: r.p_message }, { k: "error", n: "HandoffProbe", f: "app.js", s: "add", m: "c1 ios17.50 ios" });
+  assert.notEqual(r.p_fp, window.HaimuniaErrors.describeLayout("add", "x").p_fp, "its own fingerprint, apart from the layout probe");
+  assert.equal(window.HaimuniaErrors.describeProbe("Handoff-Probe!", "add", "x").p_name, "Probe", "only a name the server takes");
+  const IOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+  for (const [cookie, want] of [["hm_join=ABCD2345", /^c1 ios17\.05 ios$/], ["", /^c0 ios17\.05 ios$/]]) {
+    const { calls } = await bootInstalled({ innerHeight: 852, cookie, ua: IOS });
+    await wait(300);
+    const hand = calls.filter((c) => c.url.endsWith("/rest/v1/rpc/client_error_report") && c.body.p_name === "HandoffProbe");
+    assert.equal(hand.length, 1, "once");
+    assert.match(hand[0].body.p_message, want);
+    const events = calls.filter((c) => c.url.endsWith("/rest/v1/training_log_usage")).map((c) => c.body.event);
+    assert.ok(events.includes("standalone_first_launch"));
+    assert.ok(events.includes(cookie ? "invite_handoff_success" : "invite_handoff_failed"), events.join(","));
+    assert.ok(calls.every((c) => !/ABCD2345/.test(JSON.stringify(c.body || {}))), "the code itself is never sent anywhere but join_circle");
+  }
+});
+
+test("Q-70: the funnel events are counted like the others: device id, event, app; nothing else", () => {
+  const src = read("src/usage.js");
+  const events = [...src.slice(src.indexOf("var EVENTS"), src.indexOf("};", src.indexOf("var EVENTS"))).matchAll(/(\w+): 1/g)].map((m) => m[1]);
+  assert.deepEqual(events, ["app_open", "workout_logged", "screen_open", "invite_opened", "standalone_first_launch", "invite_handoff_success",
+    "invite_handoff_failed", "manual_code_used", "passkey_started", "passkey_completed", "passkey_cancelled", "migration_started",
+    "migration_completed", "migration_skipped", "dashboard_reached", "recovery_saved", "first_workout_logged"]);
+  assert.match(src, /var body = \{ device_id: deviceId\(\), event: parts\[0\], app: "club" \};/, "no new field");
 });

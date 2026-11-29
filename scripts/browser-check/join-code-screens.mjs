@@ -124,8 +124,9 @@ for (const scale of [1, 2]) {
       after: document.getElementById("connectInstallAfter").textContent,
       hash: location.hash,
     }));
-    check(`[${tag}] A. code, 3 steps with 3 pictures, "type this code", hash cleared`,
-      shown.code === "ABCD 2345" && shown.steps === 3 && shown.pics === 3 && /מקלידים את הקוד/.test(shown.after) && shown.hash === "", JSON.stringify(shown));
+    // Q-70: the code now waits for the installed app (a cookie); "after" says to open the app from its icon.
+    check(`[${tag}] A. code, 3 steps with 3 pictures, "open it from the icon", hash cleared`,
+      shown.code === "ABCD 2345" && shown.steps === 3 && shown.pics === 3 && /פותחים את האימוניה מהאייקון/.test(shown.after) && shown.hash === "", JSON.stringify(shown));
     const img = await page.evaluate(() => { const i = document.querySelector("#connectInstallSteps img"); return i && i.complete && i.naturalWidth > 0; });
     check(`[${tag}] A. the app icon picture loads`, !!img);
     const h = await minButtonHeight(page, "#connectBody");
@@ -141,26 +142,25 @@ for (const scale of [1, 2]) {
     await context.close();
   }
 
-  // ---- B. Installed app, first screen: the code field ---------------------------------------------------
+  // ---- B. Installed app, the join screen's code field (Q-70: under the name, when no cookie brought the code) --
   {
     const { context, page, errors } = await newPage(scale, { standalone: true });
     await page.goto(target.url, { waitUntil: "domcontentloaded" });
     await page.waitForSelector("#app", { state: "visible", timeout: 15000 });
-    await page.evaluate(() => { document.querySelectorAll(".modal-overlay.open").forEach((o) => o.classList.remove("open")); window.haimuniaConnect.open("choice", true); });
-    await page.waitForSelector("#connect-link.join-field");
-    const f = await fits(page, "#connect-link");
-    const hgt = await page.evaluate(() => document.getElementById("connect-link").getBoundingClientRect().height);
+    await page.evaluate(() => { document.querySelectorAll(".modal-overlay.open").forEach((o) => o.classList.remove("open")); window.haimuniaConnect.open("join-name", true); });
+    await page.waitForSelector("#connect-code.join-field");
+    const f = await fits(page, "#connect-code");
+    const hgt = await page.evaluate(() => document.getElementById("connect-code").getBoundingClientRect().height);
     check(`[${tag}] B. installed first screen: no sideways scroll`, f.page && f.sheet, JSON.stringify(f));
     check(`[${tag}] B. one large field (>= 56px tall, >= 28px text)`, hgt >= 56 && f.font >= 28, `${Math.round(hgt)}px, ${f.font}px`);
-    await page.fill("#connect-link", "ABC");
+    await page.fill("#connect-displayName", "בדיקה");
+    await page.fill("#connect-code", "ABC");
     await page.click("#connectBody button[type=submit]");
-    await page.waitForSelector("#connect-link-err");
-    const e = await fits(page, "#connect-link-err");
+    await page.waitForSelector("#connect-code-err");
+    const e = await fits(page, "#connect-code-err");
     check(`[${tag}] B. the error is large (>= 16px) and fits`, e.font >= 16 && e.page && e.el, JSON.stringify(e));
-    await page.fill("#connect-link", "abcd - 2345");
-    await page.click("#connectBody button[type=submit]");
-    await page.waitForSelector("#connectBody [name='username']");
-    check(`[${tag}] B. a code typed in lower case with spaces and a dash goes on to the account`, true);
+    const parsed = await page.evaluate(() => window.haimuniaConnect.parseToken("abcd - 2345"));
+    check(`[${tag}] B. a code typed in lower case with spaces and a dash is read as the code`, parsed === "ABCD2345", String(parsed));
     check(`[${tag}] B. no console errors`, errors.length === 0, errors.join(" | "));
     await context.close();
   }

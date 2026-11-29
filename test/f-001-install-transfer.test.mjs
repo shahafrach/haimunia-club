@@ -9,7 +9,7 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bootApp } from "./helpers/boot.mjs";
+import { bootApp, waitFor } from "./helpers/boot.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const backup = JSON.parse(readFileSync(path.join(root, "test/fixtures/old-app-backup-v1.json"), "utf8"));
@@ -180,35 +180,34 @@ test("the iOS banner stays hidden in the installed app, off iOS, and once dismis
 
 // ---- 2: the installed app's first launch ----------------------------------------------
 
-test("installed, empty log: the import is offered before the welcome sheet, with a code or a file", async () => {
+test("Q-70: installed, empty log: the three choices come first, and the old log is their screen 4", async () => {
   const { window } = await boot({ installed: true });
-  assert.ok($(window, "#firstImportOverlay").classList.contains("open"));
-  assert.ok(!$(window, "#welcomeOverlay").classList.contains("open"), "the welcome sheet waits");
-  $(window, "[data-action='first-import-code']").click();
-  assert.ok(!$(window, "#firstImportOverlay").classList.contains("open"));
+  await waitFor(() => $(window, "#connectOverlay").classList.contains("open"));
+  assert.ok(!$(window, "#firstImportOverlay").classList.contains("open"), "no import sheet before the choices");
+  assert.ok(!$(window, "#welcomeOverlay").classList.contains("open"), "no welcome sheet");
+  $(window, "[data-connect='offline']").click();
+  await waitFor(() => $(window, "[data-connect='restore-transfer']"));
+  $(window, "[data-connect='restore-transfer']").click();
   assert.ok($(window, "#transferCode"), "the code field of the existing transfer screen");
-  window.haimuniaTransfer.close();
-
-  const second = (await boot({ installed: true })).window;
-  let picked = 0;
-  second.HTMLInputElement.prototype.click = function () { if (this.type === "file") picked++; };
-  $(second, "[data-action='first-import-file']").click();
-  assert.equal(picked, 1, "the existing backup import opens its file picker");
-  assert.ok(!$(second, "#firstImportOverlay").classList.contains("open"));
 });
 
-test("'start fresh' opens the welcome sheet and is not asked again; a log or a browser tab never sees the offer", async () => {
+test("without connected mode the earlier first run stays: import offer, then 'start fresh' opens the welcome sheet", async () => {
+  // maybeOfferFirstImport() is what app.js runs when there is no cloud config; driven by hand here.
   const { window } = await boot({ installed: true });
+  await waitFor(() => $(window, "#connectOverlay").classList.contains("open"));
+  window.haimuniaConnect.close();
+  assert.equal(window.maybeOfferFirstImport(), true);
+  let picked = 0;
+  window.HTMLInputElement.prototype.click = function () { if (this.type === "file") picked++; };
+  $(window, "[data-action='first-import-file']").click();
+  assert.equal(picked, 1, "the existing backup import opens its file picker");
+  assert.equal(window.maybeOfferFirstImport(), true, "not answered: offered again");
   $(window, "[data-action='first-import-fresh']").click();
   assert.ok($(window, "#welcomeOverlay").classList.contains("open"));
   assert.equal(window.localStorage.getItem("haimunia:firstImportAnswered"), "1");
-  const again = (await boot({ installed: true, localStorage: { "haimunia:firstImportAnswered": "1" } })).window;
-  assert.ok(!$(again, "#firstImportOverlay").classList.contains("open"));
-  assert.ok($(again, "#welcomeOverlay").classList.contains("open"));
-
+  assert.equal(window.maybeOfferFirstImport(), false, "asked once");
   const tab = (await boot({ installed: false })).window;
-  assert.ok(!$(tab, "#firstImportOverlay").classList.contains("open"));
-
+  assert.equal(tab.maybeOfferFirstImport(), false, "a browser tab never sees the offer");
   const withLog = (await boot({ installed: true })).window;
   await withLog.importBackupData(backup);
   assert.equal(withLog.maybeOfferFirstImport(), false, "a device with entries is not offered the import");

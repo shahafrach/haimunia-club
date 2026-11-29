@@ -8,7 +8,7 @@
 // it mirrors.
 import { test } from "node:test";
 import assert from "node:assert";
-import { bootApp, waitFor, answerWodRx } from "./helpers/boot.mjs";
+import { bootApp, waitFor, answerWodRx, skipFirstRun } from "./helpers/boot.mjs";
 
 async function saveSquatEntry(window, movementId, kg) {
   window.choosePickedMovement(movementId);
@@ -96,6 +96,7 @@ test("editing an unrelated older entry does not silently re-lock an already-earn
 
 test("a celebration deferred behind an open dialog is flushed by Escape, not stranded until an unrelated later click", async () => {
   const window = await bootApp();
+  await skipFirstRun(window);
   await window.addMovement("Test Escape Flush", "Squat");
   const movement = window.allMovements().find((m) => m.name === "Test Escape Flush");
   // Baseline past MIN_ENTRIES_BEFORE_PR so the next save is a genuine,
