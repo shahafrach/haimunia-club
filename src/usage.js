@@ -6,7 +6,8 @@
 // what it says:
 //
 //   device_id  a random id made on this phone the first time it counts
-//   event      "app_open", "workout_logged" or "screen_open"
+//   event      "app_open", "workout_logged" or "screen_open", or one step of the
+//              first run (Q-70: invite_opened ... first_workout_logged, EVENTS below)
 //   screen     which of the four screens, for "screen_open" only
 //   app        always "club": which app the row came from. The table takes
 //              old | club | unknown, and the old app now sends "old", so
@@ -30,7 +31,13 @@
   var DEVICE_KEY = "haimunia:usageDeviceId";
   var SENT_KEY = "haimunia:usageSentDays";     // { "event|screen": "YYYY-MM-DD" }
   var PENDING_KEY = "haimunia:usagePending";   // ["event|screen", ...]
-  var EVENTS = { app_open: 1, workout_logged: 1, screen_open: 1 };
+  // Q-70: the first-run funnel, one count per device per day each, like the others (no field added). The server
+  // takes them from haimunia-app-demo migration 202611290001.
+  var EVENTS = { app_open: 1, workout_logged: 1, screen_open: 1,
+    invite_opened: 1, standalone_first_launch: 1, invite_handoff_success: 1, invite_handoff_failed: 1, manual_code_used: 1,
+    passkey_started: 1, passkey_completed: 1, passkey_cancelled: 1,
+    migration_started: 1, migration_completed: 1, migration_skipped: 1,
+    dashboard_reached: 1, recovery_saved: 1, first_workout_logged: 1 };
   var SCREENS = { add: 1, history: 1, calendar: 1, wod: 1 };
   var MAX_PENDING = 8;
 

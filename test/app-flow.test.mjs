@@ -6,7 +6,7 @@
 // repopulating in-memory state from what's on disk.
 import { test } from "node:test";
 import assert from "node:assert";
-import { bootApp } from "./helpers/boot.mjs";
+import { bootApp, skipFirstRun } from "./helpers/boot.mjs";
 
 test("add a movement, log a set, and see it survive a simulated reload", async () => {
   const window = await bootApp();
@@ -116,6 +116,7 @@ test("a ladder (different weight+reps each round) groups under one groupId and s
 
 test("the PR celebration popup is suppressed mid-ladder but fires normally otherwise", async () => {
   const window = await bootApp();
+  await skipFirstRun(window);
   const isCelebrationOpen = () => window.document.getElementById("celebrationOverlay").classList.contains("open");
 
   await window.addMovement("Test Celebration Press", "Press");

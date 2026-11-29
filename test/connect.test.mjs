@@ -11,7 +11,7 @@ import { bootApp } from "./helpers/boot.mjs";
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const TOKEN = "ab".repeat(32);
 const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, label) { for (let i = 0; i < 100; i++) { if (fn()) return; await wait(10); } assert.fail("timed out: " + label); }
+async function until(fn, label) { for (let i = 0; i < 300; i++) { if (fn()) return; await wait(10); } assert.fail("timed out: " + label); }
 
 function fakeBackend(opts = {}) {
   const log = { signIn: 0, update: null, rpc: [], invoke: [], from: [], captchaTokens: [] };
@@ -20,7 +20,7 @@ function fakeBackend(opts = {}) {
     auth: {
       getSession: async () => ({ data: { session: state.user ? { user: state.user } : null } }),
       signInAnonymously: async (o) => { log.signIn++; log.captchaTokens.push(o && o.options && o.options.captchaToken); state.user = { id: "u1", is_anonymous: true }; return { data: { user: state.user }, error: null }; },
-      updateUser: async (a, o) => { log.update = { a, o }; state.user = { id: "u1", is_anonymous: false, email: a.email }; return { data: { user: state.user }, error: null }; },
+      updateUser: async (a, o) => { log.updates = (log.updates || 0) + 1; log.update = { a, o }; state.user = { id: "u1", is_anonymous: false, email: a.email }; return { data: { user: state.user }, error: null }; },
       refreshSession: async () => ({ data: { session: { user: state.user } } }),
       signInWithPassword: async (a) => { log.login = a; state.user = { id: "u1", is_anonymous: false, email: a.email }; return { data: {}, error: null }; },
       // Q-38c: Supabase's native passkeys. passkeyUser: who the authenticator signs in as (null: none saved here).
@@ -29,6 +29,11 @@ function fakeBackend(opts = {}) {
         if (!state.passkeyUser) return { data: null, error: { code: "webauthn_credential_not_found", message: "not found" } };
         state.user = state.passkeyUser; return { data: { user: state.user, session: { user: state.user } }, error: null };
       },
+      // Q-70: the split registration (opts.split), as the vendored client has it.
+      ...(state.split ? {
+        _startPasskeyRegistration: async () => { log.regStart = (log.regStart || 0) + 1; return { data: { challenge_id: "rc1", options: { challenge: "AAAA", rp: { id: "haimunia.pages.dev", name: "האימוניה" }, user: { id: "dTE", name: state.user && state.user.email, displayName: "" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }] } }, error: null }; },
+        _verifyPasskeyRegistration: async (a) => { log.regVerify = a; return state.regFail ? { data: null, error: { message: "bad" } } : { data: { id: "pk1" }, error: null }; },
+      } : {}),
       registerPasskey: async () => { log.passkeyRegister = (log.passkeyRegister || 0) + 1; return state.passkeyCancel ? { data: null, error: { name: "NotAllowedError", message: "cancelled" } } : { data: { id: "pk1" }, error: null }; },
       signOut: async () => { state.user = null; },
     },
@@ -76,6 +81,7 @@ async function boot(opts = {}) {
       w.supabase = { createClient: () => be.client };
       w.turnstile = { render: (_h, o) => { w.__ts = o; }, execute: () => { w.__ts.callback("ts-token"); } };
       w.scrollTo = () => {};
+      if (opts.cookie) w.document.cookie = opts.cookie;
       if (opts.passkey) {
         w.PublicKeyCredential = function PublicKeyCredential() {};
         if (!w.navigator.credentials) Object.defineProperty(w.navigator, "credentials", { value: {}, configurable: true });
@@ -89,12 +95,19 @@ function setVal(w, name, v) { w.document.querySelector(`#connectBody [name='${na
 function submit(w) { const f = $(w, "#connectBody form"); f.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })); }
 const open = (w) => $(w, "#connectOverlay").classList.contains("open");
 
-async function firstRunName(window) {
-  await until(() => $(window, "#welcomeOverlay").classList.contains("open"), "welcome");
-  $(window, "#welcomeNameInput").value = "דנה";
-  $(window, "[data-action='save-user-name']").click();
-  await until(() => open(window), "connect choice");
+// Q-70: a fresh device opens on the three choices; there is no welcome sheet before them.
+async function firstRunStart(window) {
+  await until(() => open(window) && $(window, "[data-connect='go-join-name']"), "the three choices");
+  assert.equal($(window, "#welcomeOverlay").classList.contains("open"), false, "no welcome sheet");
 }
+// The join screen: the name (and the code when none came with the link or the cookie), then 'הצטרפות'.
+async function joinWithName(window, name, code) {
+  if (!$(window, "#connectBody [name='displayName']")) $(window, "[data-connect='go-join-name']").click();
+  setVal(window, "displayName", name);
+  if (code != null) setVal(window, "code", code);
+  submit(window);
+}
+const GEN_EMAIL = /^haimunia_[a-hj-km-np-z2-9]{6}@members\.haimuniya\.invalid$/;
 
 test("the link token is read from the fragment only, in all three shapes", async () => {
   const { window } = await boot();
@@ -106,63 +119,64 @@ test("the link token is read from the fragment only, in all three shapes", async
   assert.equal(p("#join=short"), null);
 });
 
-test("first run: after the name the member chooses; staying offline stores it and sends nothing", async () => {
+test("first run: three choices; going on without the club stores it, offers the old log on an empty phone, sends nothing", async () => {
   const { window, log } = await boot();
-  await firstRunName(window);
-  assert.match($(window, "#connectBody").textContent, /להישאר בלי חיבור/);
+  await firstRunStart(window);
+  assert.match($(window, "#connectBody").textContent, /המשך בלי מועדון/);
   // Q-54: the close button is always there now (no sheet without a way out); closing leaves the choice for later.
   assert.equal($(window, "#connectCloseBtn").style.display, "", "the sheet can always be closed");
   $(window, "[data-connect='offline']").click();
+  await until(() => $(window, "[data-connect='restore-skip']"), "screen 4");
+  assert.match($(window, "#connectBody").textContent, /יש לך אימונים קודמים\?/);
+  $(window, "[data-connect='restore-skip']").click();
   assert.equal(open(window), false);
   assert.equal(await window.dbGetSetting("haimunia:connectChoice"), "offline");
   assert.equal(log.signIn, 0);
   assert.deepEqual(log.rpc, []);
 });
 
-test("sign-up: anonymous session with a captcha token, username becomes a synthetic address, recovery code, join, name", async () => {
+test("Q-70: joining is one typed field: a generated username, a random password nobody sees, the club, the name, the card", async () => {
   const { window, log, state } = await boot();
-  await firstRunName(window);
-  $(window, "[data-connect='go-signup']").click();
-  setVal(window, "username", "Dana_K");
-  setVal(window, "password", "Abcdefghi1");
-  setVal(window, "passwordConfirm", "Abcdefghi1");
-  submit(window);
-  await until(() => /ABCD-EFGH/.test($(window, "#connectBody").textContent), "recovery code");
+  await firstRunStart(window);
+  await joinWithName(window, "  דנה   כהן ", "abcd 2345");
+  await until(() => $(window, "#connectRecoveryCard"), "the card (no Face ID on this device)");
   assert.deepEqual(log.captchaTokens, ["ts-token"]);
-  assert.equal(log.update.a.email, "dana_k@members.haimuniya.invalid");
-  assert.equal(log.update.a.password, "Abcdefghi1");
+  assert.equal(log.updates, 1);
+  assert.match(log.update.a.email, GEN_EMAIL);
+  assert.equal(log.update.a.password.length, 28);
+  assert.doesNotMatch(window.document.body.innerHTML, new RegExp(log.update.a.password), "the password is never on screen");
+  assert.deepEqual(log.rpc, [["join_circle", { p_token: "ABCD2345" }]]);
+  assert.deepEqual([state.profile.display_name, state.profile.emoji], ["דנה כהן", "💪"]);
+  assert.equal(await window.dbGetSetting("haimunia:userName"), "דנה כהן", "the same name is the app's");
   assert.deepEqual(log.invoke, ["issue-recovery-code"]);
-  // Continue is locked until the code is saved.
-  assert.equal($(window, "[data-connect='after-code']").disabled, true);
-  const cb = $(window, "#connectSaved"); cb.checked = true; cb.dispatchEvent(new window.Event("change", { bubbles: true }));
-  assert.equal($(window, "[data-connect='after-code']").disabled, false);
-  $(window, "[data-connect='after-code']").click();
-  // No link yet: the member is asked to paste it.
-  await until(() => $(window, "#connectBody [name='link']"), "paste link");
-  setVal(window, "link", `https://haimunia.pages.dev/#join=${TOKEN}`);
-  submit(window);
-  // Q-37: the name given on first run becomes the club name, so the profile screen is skipped.
-  await until(() => /חברים במועדון/.test($(window, "#connectBody").textContent), "status");
-  assert.deepEqual(log.rpc, [["join_circle", { p_token: TOKEN }]]);
-  assert.equal(state.member, true);
-  assert.equal($(window, "#connectBody [name='displayName']"), null, "no profile screen");
-  assert.equal(state.profile.display_name, "דנה");
-  assert.equal(state.profile.emoji, "💪");
+  const user = log.update.a.email.split("@")[0];
+  assert.equal($(window, "#connectCardUser").textContent, user, "the card: the username");
+  assert.equal($(window, "#connectRecoveryCode").textContent, "ABCD-EFGH-JKLM-NPQR", "and the code");
   assert.equal(await window.dbGetSetting("haimunia:connectChoice"), "connected");
+  assert.equal(await window.dbGetSetting("haimunia:onboardStep"), "secure", "until the card is passed, a relaunch comes back to it");
+  $(window, "[data-connect='card-done']").click();
+  await until(() => $(window, "[data-connect='restore-skip']"), "screen 4");
+  $(window, "[data-connect='restore-skip']").click();
+  assert.equal(open(window), false, "on to רישום");
+  assert.equal(await window.dbGetSetting("haimunia:onboardStep"), null);
+  // Not saved yet: the card comes back on רישום.
+  window.render();
+  assert.ok($(window, "#recoveryNudge"), "the nudge on רישום");
+  $(window, "[data-action='recovery-nudge-later']").click();
+  assert.equal($(window, "#recoveryNudge"), null, "'אחר כך' hides it for this session");
 });
 
-test("sign-up with a bad username or password says what is wrong and calls nothing", async () => {
+test("Q-70: no name, or a code that is not one: said in place, nothing sent", async () => {
   const { window, log } = await boot();
-  await firstRunName(window);
-  $(window, "[data-connect='go-signup']").click();
-  setVal(window, "username", "ab");
-  setVal(window, "password", "short");
-  setVal(window, "passwordConfirm", "other");
-  submit(window);
-  const t = $(window, "#connectBody").textContent;
-  assert.match(t, /קצר מדי/);
-  assert.match(t, /הסיסמאות לא תואמות/);
+  await firstRunStart(window);
+  await joinWithName(window, "ד", "");
+  assert.match($(window, "#connectBody").textContent, /2 עד 40 תווים/);
+  assert.match($(window, "#connect-code-err").textContent, /קוד המועדון/);
+  setVal(window, "displayName", "דנה"); setVal(window, "code", "ABC"); submit(window);
+  assert.match($(window, "#connect-code-err").textContent, /8 אותיות באנגלית וספרות/);
+  assert.equal($(window, "#connect-code").getAttribute("aria-invalid"), "true");
   assert.equal(log.signIn, 0);
+  assert.equal(log.updates || 0, 0);
 });
 
 test("a link opened in the address bar is kept in memory, removed from the address, and joins after sign-in", async () => {
@@ -178,20 +192,20 @@ test("a link opened in the address bar is kept in memory, removed from the addre
   assert.equal(log.login.email, "dana_k@members.haimuniya.invalid");
 });
 
-test("a dead link is dropped and the member is told; a full club says so", async () => {
-  const { window, log } = await boot({ backend: { joinStatus: "invalid" } });
-  await firstRunName(window);
-  $(window, "[data-connect='go-signup']").click();
-  setVal(window, "username", "dana_k"); setVal(window, "password", "Abcdefghi1"); setVal(window, "passwordConfirm", "Abcdefghi1");
-  submit(window);
-  await until(() => /ABCD/.test($(window, "#connectBody").textContent), "code");
-  const cb = $(window, "#connectSaved"); cb.checked = true; cb.dispatchEvent(new window.Event("change", { bubbles: true }));
-  $(window, "[data-connect='after-code']").click();
-  await until(() => $(window, "#connectBody [name='link']"), "paste");
-  setVal(window, "link", TOKEN);
-  submit(window);
-  await until(() => /לא תקפים/.test($(window, "#connectBody").textContent), "invalid text");
-  assert.equal(log.rpc.length, 1);
+test("a dead code: told in large text; the retry reuses the same account (never a second one)", async () => {
+  const { window, log, state } = await boot({ backend: { joinStatus: "invalid" } });
+  await firstRunStart(window);
+  await joinWithName(window, "דנה", "ZZZZ2345");
+  await until(() => $(window, "#connect-join-error"), "invalid text");
+  assert.match($(window, "#connect-join-error").textContent, /לא תקפים.*8 התווים/);
+  assert.ok($(window, "#connectBody input.join-field[name='code']"), "one large field to type it again");
+  assert.equal(log.signIn, 1);
+  state.joinStatus = "joined";
+  setVal(window, "displayName", "דנה"); setVal(window, "code", "ABCD2345"); submit(window);
+  await until(() => $(window, "#connectRecoveryCard"), "joined");
+  assert.equal(log.signIn, 1, "one anonymous session");
+  assert.equal(log.updates, 1, "one account");
+  assert.deepEqual(log.rpc.map((r) => r[1].p_token), ["ZZZZ2345", "ABCD2345"]);
 });
 
 test("a device that chose to be connected restores its session on open; an offline device never loads the library", async () => {
@@ -213,12 +227,8 @@ test("no web storage for codes, and no private-log data is part of any call", as
 
 // ---- Q-37: the short join code ---------------------------------------------------------------------
 
-// The installed app's first run: the import offer ("start fresh"), then the name, then the connect screen.
-async function firstRunInstalled(window) {
-  await until(() => $(window, "#firstImportOverlay").classList.contains("open"), "import offer");
-  $(window, "[data-action='first-import-fresh']").click();
-  await firstRunName(window);
-}
+// Q-70: the installed app's first run is the same three choices (the old log is screen 4, after them).
+async function firstRunInstalled(window) { await firstRunStart(window); }
 
 test("the short code: #j= links, typed in any case with spaces or dashes; anything else is refused", async () => {
   const { window } = await boot();
@@ -245,7 +255,10 @@ test("a short link opened in Safari: the code in large type, a copy button and t
   const t = $(window, "#connectBody").textContent;
   assert.match(t, /כפתור השיתוף/);
   assert.match(t, /הוספה למסך הבית/);
-  assert.match($(window, "#connectInstallAfter").textContent, /פותחים את האימוניה מהאייקון.*ומקלידים את הקוד/);
+  assert.match($(window, "#connectInstallAfter").textContent, /פותחים את האימוניה מהאייקון/);
+  assert.match($(window, "#connectInviteLead").textContent, /הוזמנתם למועדון האימוניה/, "the gym's name");
+  assert.match(window.document.cookie, /(^|; )hm_join=ABCD2345/, "Q-70: the code waits in a cookie for the installed app");
+  assert.ok($(window, "[data-connect='install-later']"), "a member who does not install can still log");
   assert.equal(window.document.querySelectorAll("#connectInstallSteps li").length, 3);
   assert.equal($(window, "[data-connect='install-skip']"), null, "on an iPhone there is no 'continue in the browser': it would strand the account in Safari");
   let copied = ""; Object.defineProperty(window.navigator, "clipboard", { value: { writeText: async (x) => { copied = x; } }, configurable: true });
@@ -260,34 +273,28 @@ test("the same link in a browser that is not an iPhone: its own steps, and it ma
   await until(() => $(window, "#connectJoinCode"), "install screen");
   assert.match($(window, "#connectBody").textContent, /שלוש הנקודות/);
   $(window, "[data-connect='install-skip']").click();
-  await until(() => $(window, "#connectBody [name='username']"), "sign-up");
+  await until(() => $(window, "#connectBody [name='displayName']"), "the name");
+  assert.ok($(window, "#connectCodeReady"), "the code is kept");
   assert.deepEqual(log.rpc, []);
 });
 
-test("installed app, first run: the code is asked first, then the account; join and name need no screen of their own", async () => {
-  const { window, log, state } = await boot({ standalone: true });
-  await firstRunInstalled(window);
-  assert.ok($(window, "#connectBody input.join-field[name='link']"), "the first screen is one large code field");
-  // A wrong-looking code: a large, plain Hebrew error and nothing sent.
-  setVal(window, "link", "ABC");
-  submit(window);
-  await until(() => $(window, "#connect-link-err"), "format error");
-  assert.match($(window, "#connect-link-err").className, /join-err/);
-  assert.match($(window, "#connect-link-err").textContent, /8 אותיות באנגלית וספרות/);
-  assert.equal($(window, "#connect-link").getAttribute("aria-invalid"), "true");
-  assert.equal(log.signIn, 0);
-  setVal(window, "link", "abcd-2345");
-  submit(window);
-  await until(() => $(window, "#connectBody [name='username']"), "sign-up");
-  setVal(window, "username", "dana_k"); setVal(window, "password", "Abcdefghi1"); setVal(window, "passwordConfirm", "Abcdefghi1");
-  submit(window);
-  await until(() => $(window, "#connectSaved"), "recovery code");
-  const cb = $(window, "#connectSaved"); cb.checked = true; cb.dispatchEvent(new window.Event("change", { bubbles: true }));
-  $(window, "[data-connect='after-code']").click();
-  await until(() => /חברים במועדון/.test($(window, "#connectBody").textContent), "status");
-  assert.deepEqual(log.rpc, [["join_circle", { p_token: "ABCD2345" }]], "the normalised code, once");
-  assert.deepEqual([state.profile.display_name, state.profile.emoji], ["דנה", "💪"], "the first-run name is the club name");
-  // The status screen can still change it.
+test("Q-70: installed app, first launch: the cookie's code is there, so the one field is the name", async () => {
+  const { window, log, state } = await boot({ standalone: true, cookie: "hm_join=ABCD2345" });
+  await until(() => open(window) && $(window, "#connectBody [name='displayName']"), "straight to the name");
+  assert.ok($(window, "#connectCodeReady"), "no code field: it came with the install");
+  assert.equal($(window, "#connectBody [name='code']"), null);
+  assert.equal($(window, "#firstImportOverlay").classList.contains("open"), false, "no import sheet first");
+  await joinWithName(window, "דנה");
+  await until(() => $(window, "#connectRecoveryCard"), "joined");
+  assert.deepEqual(log.rpc, [["join_circle", { p_token: "ABCD2345" }]], "the cookie's code, once");
+  assert.doesNotMatch(window.document.cookie, /hm_join=/, "cleared once in the club");
+  assert.equal(await window.dbGetSetting("haimunia:handoffProbed"), true, "the arrival check ran once");
+  assert.deepEqual([state.profile.display_name, state.profile.emoji], ["דנה", "💪"]);
+  $(window, "[data-connect='card-done']").click();
+  await until(() => $(window, "[data-connect='restore-skip']"), "screen 4");
+  $(window, "[data-connect='restore-skip']").click();
+  // The status screen can still change the name.
+  window.haimuniaConnect.open("status");
   $(window, "[data-connect='go-profile']").click();
   await until(() => $(window, "#connectBody [name='displayName']"), "profile");
   assert.equal($(window, "#connectBody [name='displayName']").value, "דנה");
@@ -297,19 +304,35 @@ test("installed app, first run: the code is asked first, then the account; join 
   assert.deepEqual([state.profile.display_name, state.profile.emoji], ["דנה כהן", "🔥"]);
 });
 
-test("a wrong code from the server: the join screen says so in large text and keeps one field to try again", async () => {
-  const { window, log } = await boot({ standalone: true, backend: { joinStatus: "invalid" } });
-  await firstRunInstalled(window);
-  setVal(window, "link", "ZZZZ2345"); submit(window);
-  await until(() => $(window, "#connectBody [name='username']"), "sign-up");
-  setVal(window, "username", "dana_k"); setVal(window, "password", "Abcdefghi1"); setVal(window, "passwordConfirm", "Abcdefghi1");
+test("Q-70: no cookie on the first launch: the code is one paste, read inside the tap; a transfer code is not taken", async () => {
+  const { window, log } = await boot({ standalone: true });
+  await firstRunStart(window);
+  $(window, "[data-connect='go-join-name']").click();
+  setVal(window, "displayName", "דנה");
+  let reads = 0, clip = "TRANSFER";
+  Object.defineProperty(window.navigator, "clipboard", { value: { readText: () => { reads++; return Promise.resolve(clip); } }, configurable: true });
+  clip = window.haimuniaTransfer.encodeCode(new Uint8Array(13).fill(7));
+  $(window, "[data-connect='paste-code']").click();
+  assert.equal(reads, 1, "readText ran inside the tap");
+  await until(() => /בלוח אין קוד מועדון/.test($(window, "#connectPasteNote").textContent), "not a club code");
+  assert.equal($(window, "#connect-code").value, "");
+  clip = "https://haimunia.pages.dev/#j=abcd2345";
+  $(window, "[data-connect='paste-code']").click();
+  await until(() => $(window, "#connect-code").value === "ABCD 2345", "pasted");
+  assert.equal($(window, "#connect-displayName").value, "דנה", "the name typed stays");
   submit(window);
-  await until(() => $(window, "#connectSaved"), "recovery code");
-  const cb = $(window, "#connectSaved"); cb.checked = true; cb.dispatchEvent(new window.Event("change", { bubbles: true }));
-  $(window, "[data-connect='after-code']").click();
+  await until(() => log.rpc.length === 1, "joined");
+  assert.deepEqual(log.rpc[0], ["join_circle", { p_token: "ABCD2345" }]);
+  assert.equal(await window.dbGetSetting("haimunia:handoffProbed"), true);
+});
+
+test("a wrong code from the server (installed app): large text, and one field to try again", async () => {
+  const { window, log } = await boot({ standalone: true, backend: { joinStatus: "invalid" } });
+  await firstRunStart(window);
+  await joinWithName(window, "דנה", "ZZZZ2345");
   await until(() => $(window, "#connect-join-error"), "server error");
   assert.match($(window, "#connect-join-error").textContent, /לא תקפים.*8 התווים/);
-  assert.ok($(window, "#connectBody input.join-field[name='link']"), "one large field to type it again");
+  assert.ok($(window, "#connectBody input.join-field[name='code']"), "one large field to type it again");
   assert.equal(log.rpc.length, 1);
 });
 
@@ -323,9 +346,9 @@ test("a member with no first-run name still gets the profile screen after joinin
   assert.equal(state.member, true);
 });
 
-test("a link opened before any choice goes straight to the account: the choice screen is not asked again", async () => {
+test("a link opened before any choice goes straight to the name: the three choices are not asked again", async () => {
   const { window } = await boot({ url: `https://haimunia.pages.dev/#join=${TOKEN}` });
-  await until(() => open(window) && $(window, "#connectBody [name='username']"), "sign-up");
+  await until(() => open(window) && $(window, "#connectBody [name='displayName']"), "the name");
   assert.ok($(window, "[data-connect='go-login']"), "an existing account can still sign in");
 });
 
@@ -370,24 +393,51 @@ test("without passkey support the screens simply have no Face ID button", async 
   assert.equal($(window, "[data-connect='passkey-signin']"), null);
 });
 
-test("right after sign-up's recovery code: one button turns on Face ID; 'not now' goes on; the password stays", async () => {
-  for (const choice of ["passkey-register", "passkey-skip"]) {
-    const { window, log } = await boot({ passkey: true, standalone: true });
-    await firstRunInstalled(window);
-    setVal(window, "link", "ABCD2345"); submit(window);
-    await until(() => $(window, "#connectBody [name='username']"), "sign-up");
-    setVal(window, "username", "dana_k"); setVal(window, "password", "Abcdefghi1"); setVal(window, "passwordConfirm", "Abcdefghi1");
-    submit(window);
-    await until(() => $(window, "#connectSaved"), "recovery code");
-    const cb = $(window, "#connectSaved"); cb.checked = true; cb.dispatchEvent(new window.Event("change", { bubbles: true }));
-    $(window, "[data-connect='after-code']").click();
-    await until(() => $(window, "[data-connect='passkey-register']"), "the Face ID offer");
-    $(window, `[data-connect='${choice}']`).click();
-    await until(() => /חברים במועדון/.test($(window, "#connectBody").textContent), "joined");
-    assert.equal(log.passkeyRegister || 0, choice === "passkey-register" ? 1 : 0, choice);
-    assert.deepEqual(log.rpc, [["join_circle", { p_token: "ABCD2345" }]], "the join still follows");
-    assert.equal(log.update.a.password, "Abcdefghi1", "the password is set either way");
-  }
+test("Q-70: Face ID is the second tap: the challenge is fetched first, credentials.create runs inside the tap, then verify", async () => {
+  const { window, log } = await boot({ passkey: true, ios: true, backend: { split: true } });
+  let creates = 0, got = null;
+  Object.defineProperty(window.navigator, "credentials", { value: { create: (o) => { creates++; got = o; return Promise.resolve({ id: "c1", type: "public-key", response: { attestationObject: new Uint8Array([1]).buffer, clientDataJSON: new Uint8Array([2]).buffer }, getClientExtensionResults: () => ({}) }); }, store: async () => {} }, configurable: true });
+  await firstRunStart(window);
+  await joinWithName(window, "דנה", "ABCD2345");
+  await until(() => $(window, "[data-connect='passkey-create']"), "'אישור עם Face ID' once the challenge is ready");
+  assert.equal(log.regStart, 1);
+  assert.match($(window, "[data-connect='passkey-create']").textContent, /אישור עם Face ID/);
+  $(window, "[data-connect='passkey-create']").click();
+  assert.equal(creates, 1, "credentials.create ran synchronously inside the tap");
+  assert.equal(got.publicKey.user.name, "דנה · האימוניה", "the phone's sheet shows the member's name, not the synthetic address");
+  assert.equal(got.publicKey.user.displayName, "דנה · האימוניה");
+  await until(() => log.regVerify, "verified");
+  assert.equal(log.regVerify.challengeId, "rc1");
+  assert.equal(log.regVerify.credential.id, "c1");
+  await until(() => $(window, "[data-connect='restore-skip']"), "screen 4, no card in the way");
+  assert.equal(await window.dbGetSetting("haimunia:onboardStep"), "migrate");
+  assert.equal(log.passkeyRegister || 0, 0, "the one-call register (which awaited first) is not used");
+});
+
+test("Q-70: a cancelled Face ID leaves no half account: the card is shown at once, with a retry", async () => {
+  const { window, log } = await boot({ passkey: true, ios: true, backend: { split: true } });
+  Object.defineProperty(window.navigator, "credentials", { value: { create: () => Promise.reject(Object.assign(new Error("cancelled"), { name: "NotAllowedError" })), store: async () => {} }, configurable: true });
+  await firstRunStart(window);
+  await joinWithName(window, "דנה", "ABCD2345");
+  await until(() => $(window, "[data-connect='passkey-create']"), "Face ID button");
+  $(window, "[data-connect='passkey-create']").click();
+  await until(() => $(window, "#connectRecoveryCard"), "the card");
+  assert.match($(window, "#connect-join-error").textContent, /Face ID לא הופעל/);
+  assert.ok($(window, "[data-connect='go-secure']"), "Face ID can be tried again");
+  assert.equal(log.updates, 1, "the same account");
+  // Closing the app here: the next launch comes back to Face ID or the card.
+  assert.equal(await window.dbGetSetting("haimunia:onboardStep"), "secure");
+});
+
+test("Q-70: an interrupted first run comes back to securing the account on the next launch", async () => {
+  const { window } = await boot({ backend: { user: { id: "u1", is_anonymous: false, email: "haimunia_abc234@members.haimuniya.invalid" }, member: true, profile: { display_name: "דנה", emoji: "💪" } } });
+  window.haimuniaConnect.close();
+  await window.dbSetSetting("haimunia:connectChoice", "connected");
+  await window.dbSetSetting("haimunia:onboardStep", "secure");
+  await window.dbSetSetting("haimunia:recoveryCode", "ABCD-EFGH-JKLM-NPQR");
+  await window.haimuniaConnect.init();
+  await until(() => open(window) && $(window, "#connectRecoveryCard"), "back to the card (no Face ID here)");
+  assert.equal($(window, "#connectCardUser").textContent, "haimunia_abc234");
 });
 
 test("forgot: Face ID, or the recovery code; 3 taps; no coach and no self-service request anywhere", async () => {
@@ -407,7 +457,7 @@ test("forgot: Face ID, or the recovery code; 3 taps; no coach and no self-servic
   assert.deepEqual(log.bodies.filter(([n]) => n === "request-reset"), [], "request-reset is never called");
   const cb = $(window, "#connectSaved"); cb.checked = true; cb.dispatchEvent(new window.Event("change", { bubbles: true }));
   $(window, "[data-connect='after-code']").click(); taps++;
-  await until(() => $(window, "[data-connect='passkey-register']"), "and Face ID is offered again, the one that was lost");
+  await until(() => $(window, "[data-connect='passkey-create']"), "and Face ID is offered again, the one that was lost");
   assert.equal(taps, 3, "forgot, save, continue");
 });
 
@@ -421,16 +471,31 @@ test("a wrong recovery code is one plain, large message", async () => {
   assert.match($(window, "#connect-join-error").textContent, /לא נכונים/);
 });
 
-test("the last resort: 'פתיחת חשבון חדש', explained in one sentence, opens the join-code screen for a new account", async () => {
+test("the last resort: 'פתיחת חשבון חדש', explained in one sentence, opens the join screen for a new account", async () => {
   const { window, log } = await signedOutDevice();
   $(window, "[data-connect='go-forgot']").click();
   assert.match($(window, "#connectNewAccountNote").textContent, /האימונים בטלפון נשארים.*החשבון הישן נמחק לבד אחרי שנה/);
   $(window, "[data-connect='new-account']").click();
-  await until(() => $(window, "#connectBody input.join-field[name='link']"), "the code field");
-  setVal(window, "link", "abcd 2345"); submit(window);
-  await until(() => $(window, "#connectBody [name='username']"), "a new username and password");
-  assert.equal(log.signIn, 0, "nothing sent before the new account's form");
+  await until(() => $(window, "#connectBody [name='displayName']") && $(window, "#connectBody input.join-field[name='code']"), "the name and the code");
+  assert.equal(log.signIn, 0, "nothing sent before 'הצטרפות'");
   assert.deepEqual(log.rpc, []);
+});
+
+test("Q-70: back in with the card alone: username + code, a random new password, then Face ID, then the new card", async () => {
+  const { window, log } = await signedOutDevice({ backend: { split: true } });
+  Object.defineProperty(window.navigator, "credentials", { value: { create: () => Promise.resolve({ id: "c2", type: "public-key", response: { attestationObject: new Uint8Array([1]).buffer, clientDataJSON: new Uint8Array([2]).buffer }, getClientExtensionResults: () => ({}) }), store: async () => {} }, configurable: true });
+  $(window, "[data-connect='go-login']").click();
+  $(window, "[data-connect='go-recover-card']").click();
+  assert.deepEqual([...window.document.querySelectorAll("#connectBody form input")].map((i) => i.name), ["username", "recoveryCode"], "no password to type");
+  setVal(window, "username", "Dana_K"); setVal(window, "recoveryCode", "7K2M-QX9D-4HNC-WB8F");
+  submit(window);
+  await until(() => $(window, "[data-connect='passkey-create']"), "Face ID");
+  const body = log.bodies.filter(([n]) => n === "recover-password").pop()[1];
+  assert.deepEqual([body.username, body.recovery_code, body.new_password.length], ["dana_k", "7K2M-QX9D-4HNC-WB8F", 28]);
+  assert.equal(log.login.password, body.new_password, "signed in with it");
+  $(window, "[data-connect='passkey-create']").click();
+  await until(() => $(window, "#connectRecoveryCard"), "the new card, since the old one stopped working");
+  assert.equal($(window, "#connectRecoveryCode").textContent, "NEWC-ODEN-EWCO-DE22");
 });
 
 test("signed in: the status screen can turn on Face ID later", async () => {
@@ -440,7 +505,7 @@ test("signed in: the status screen can turn on Face ID later", async () => {
   window.haimuniaConnect.open();
   await until(() => $(window, "[data-connect='passkey-register-status']"), "status link");
   $(window, "[data-connect='passkey-register-status']").click();
-  await until(() => log.passkeyRegister === 1, "registered");
+  await until(() => log.passkeyRegister === 1, "registered (a client without the split: the one-call path)");
 });
 
 test("the client opts in to Supabase's experimental passkeys", () => {
@@ -451,49 +516,44 @@ test("the client opts in to Supabase's experimental passkeys", () => {
 
 // ---- Q-38g: sign-up and the recovery code -------------------------------------------------------------------
 
-test("sign-up: the rules are visible text, the password needs only 10 characters, and it can be shown", async () => {
-  const { window, log } = await boot();
-  await firstRunName(window);
-  $(window, "[data-connect='go-signup']").click();
-  assert.match($(window, "#connect-username-hint").textContent, /אותיות אנגליות קטנות.*בלי עברית/);
-  assert.equal($(window, "#connect-password-hint").textContent, "לפחות 10 תווים");
-  assert.equal($(window, "#connect-password").getAttribute("placeholder"), null, "not a placeholder that vanishes");
-  assert.match($(window, "#connect-password").getAttribute("aria-describedby"), /connect-password-hint/);
-  // Show the password, and hide it again.
-  const eye = $(window, "[data-connect='toggle-pw'][data-for='connect-password']");
-  eye.click();
-  assert.equal($(window, "#connect-password").type, "text");
-  assert.equal(eye.getAttribute("aria-pressed"), "true");
-  eye.click();
-  assert.equal($(window, "#connect-password").type, "password");
-  // 9 characters: refused, nothing sent.
-  setVal(window, "username", "dana_k"); setVal(window, "password", "abcdefghi"); setVal(window, "passwordConfirm", "abcdefghi");
-  submit(window);
-  assert.match($(window, "#connectBody").textContent, /קצרה מדי/);
-  assert.equal(log.update, null);
-  // 10 lowercase letters: enough.
-  setVal(window, "username", "dana_k"); setVal(window, "password", "abcdefghij"); setVal(window, "passwordConfirm", "abcdefghij");
-  submit(window);
-  await until(() => $(window, "#connectSaved"), "recovery code");
-  assert.equal(log.update.a.password, "abcdefghij");
+test("Q-70: the generated username is readable and fits the username rule; passwords are long and never repeat", async () => {
+  const src = readFileSync(path.join(root, "src/connect.js"), "utf8");
+  assert.match(src, /function genUsername\(\) \{ return "haimunia_" \+ randomFrom\(GEN_ALPHABET, 6\); \}/);
+  assert.match(src, /var GEN_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";/);
+  assert.match(src, /crypto\.getRandomValues/);
+  const seen = new Set();
+  for (let i = 0; i < 3; i++) {
+    const { window, log } = await boot();
+    await firstRunStart(window);
+    await joinWithName(window, "דנה", "ABCD2345");
+    await until(() => log.update, "account");
+    assert.match(log.update.a.email, GEN_EMAIL);
+    assert.match(log.update.a.email.split("@")[0], /^[a-z0-9_]{3,24}$/);
+    seen.add(log.update.a.password);
+  }
+  assert.equal(seen.size, 3);
 });
 
-test("the recovery code: one tap to share, kept on this phone while signed in, seen again from status, gone on sign-out", async () => {
+test("the recovery card: one tap to share (username and code), saved marks it, seen again from status, gone on sign-out", async () => {
   const { window } = await boot({ backend: { member: true, profile: { display_name: "דנה", emoji: "💪" } } });
-  await firstRunName(window);
-  $(window, "[data-connect='go-signup']").click();
-  setVal(window, "username", "dana_k"); setVal(window, "password", "abcdefghij"); setVal(window, "passwordConfirm", "abcdefghij");
-  submit(window);
-  await until(() => $(window, "#connectRecoveryCode"), "code");
+  await firstRunStart(window);
+  await joinWithName(window, "דנה", "ABCD2345");
+  await until(() => $(window, "#connectRecoveryCode"), "card");
   // jsdom has no canvas, so the text goes to the share sheet; a phone gets the picture.
   const shared = [];
   Object.defineProperty(window.navigator, "share", { value: async (d) => { shared.push(d); }, configurable: true });
   $(window, "[data-connect='share-code']").click();
   await until(() => shared.length === 1, "shared");
   assert.match(shared[0].text, /ABCD-EFGH-JKLM-NPQR/);
+  assert.match(shared[0].text, /שם המשתמש: haimunia_/);
+  await until(async () => true, "tick"); await wait(30);
+  assert.equal(await window.dbGetSetting("haimunia:recoverySaved"), true, "saved");
   assert.equal(await window.dbGetSetting("haimunia:recoveryCode"), "ABCD-EFGH-JKLM-NPQR", "kept on this phone");
-  const cb = $(window, "#connectSaved"); cb.checked = true; cb.dispatchEvent(new window.Event("change", { bubbles: true }));
-  $(window, "[data-connect='after-code']").click();
+  $(window, "[data-connect='card-done']").click();
+  await until(() => $(window, "[data-connect='restore-skip']"), "screen 4");
+  $(window, "[data-connect='restore-skip']").click();
+  window.render();
+  assert.equal($(window, "#recoveryNudge"), null, "saved: no nudge on רישום");
   window.haimuniaConnect.open("status");
   await until(() => $(window, "[data-connect='go-code-view']"), "status");
   $(window, "[data-connect='go-code-view']").click();
@@ -503,24 +563,21 @@ test("the recovery code: one tap to share, kept on this phone while signed in, s
   window.haimuniaConnect.open("status");
   await until(() => $(window, "[data-connect='signout']"), "status again");
   $(window, "[data-connect='signout']").click();
-  await until(async () => true, "tick");
-  await new Promise((r) => setTimeout(r, 50));
+  await wait(50);
   assert.equal(await window.dbGetSetting("haimunia:recoveryCode"), null, "forgotten on sign-out");
 });
 
-
 // ---- Q-42: the guided first run --------------------------------------------------------------------------------
 
-test("first screen: one primary action (the code), one secondary (an account); offline and no-code are folded", async () => {
+test("Q-70 first screen: one filled button (join), one secondary (an account), one link (without the club)", async () => {
   const { window } = await boot({ standalone: true });
   await firstRunInstalled(window);
   const body = $(window, "#connectBody");
   assert.equal(body.querySelectorAll("button.save-btn, button[type=submit]").length, 1, "one primary button");
-  assert.ok($(window, "#connectBody > div [data-connect='go-login']"), "the secondary: an existing account");
-  const more = $(window, "#connectMoreOptions");
-  assert.ok(more && more.tagName === "DETAILS" && !more.open, "a closed 'אפשרויות נוספות'");
-  assert.ok(more.querySelector("[data-connect='offline']") && more.querySelector("[data-connect='go-signup']"), "offline and no-code live inside it");
-  assert.match($(window, "label[for='connect-link']").textContent, /8 תווים/);
+  assert.equal(body.querySelector("button.save-btn").textContent, "הצטרפות למועדון");
+  assert.ok(body.querySelector("[data-connect='go-login'].chip-btn"), "the secondary: an existing account");
+  assert.ok(body.querySelector("[data-connect='offline'].link-btn"), "without the club");
+  assert.equal(body.querySelectorAll("input").length, 0, "nothing to type yet");
 });
 
 test("no screen tells a member to ask the coach; they are told where the code is", () => {
@@ -533,7 +590,9 @@ test("a 21-character transfer code typed in the join field goes to the transfer 
   const { window, log } = await boot({ standalone: true });
   await firstRunInstalled(window);
   const code = window.haimuniaTransfer.encodeCode(new Uint8Array(13).fill(7));
-  setVal(window, "link", code.replace(/-/g, "").toLowerCase());
+  $(window, "[data-connect='go-join-name']").click();
+  setVal(window, "displayName", "דנה");
+  setVal(window, "code", code.replace(/-/g, "").toLowerCase());
   submit(window);
   await until(() => $(window, "#transferOverlay").classList.contains("open"), "transfer");
   assert.equal($(window, "#transferCode").value, window.haimuniaTransfer.groupCode(code));
@@ -548,7 +607,7 @@ test("an 8-character join code typed in the transfer field goes to joining the c
   window.haimuniaTransfer.open("take");
   $(window, "#transferCode").value = "abcd-2345";
   $(window, "[data-transfer-form]").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-  await until(() => open(window) && $(window, "#connectBody [name='username']"), "on to the account, with the code kept");
+  await until(() => open(window) && $(window, "#connectBody [name='displayName']") && $(window, "#connectCodeReady"), "on to the name, with the code kept");
   assert.equal($(window, "#transferOverlay").classList.contains("open"), false);
 });
 

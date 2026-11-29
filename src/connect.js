@@ -8,9 +8,14 @@
 // this module only handles who the member is and whether they are in the club.
 //
 // Sign-in is a username mapped to a synthetic address that can never receive mail
-// (no email, no phone). Sign-up is: anonymous session (Turnstile) -> username and
-// password -> a recovery code shown once -> join the club by the one fixed link ->
-// the name the club sees. The backend is in haimuniya/haimunia-app-demo.
+// (no email, no phone). Q-70: joining is one typed field. The first launch offers
+// three choices; 'הצטרפות למועדון' asks only the name (the club code comes from the
+// link, the cookie Safari left, or one paste), and its tap makes the account (a
+// generated username and a random password nobody sees), joins the club, saves the
+// name and fetches a Face ID challenge. A second tap, 'אישור עם Face ID', starts
+// the ceremony at once. Without Face ID, the recovery card (username + code) is
+// shown at once. Then 'יש לך אימונים קודמים?', then רישום. The backend is in
+// haimuniya/haimunia-app-demo.
 //
 // Classic script, one IIFE, exports window.haimuniaConnect. It reads esc, bidiText,
 // ICONS-free markup, dbGetSetting/dbSetSetting, userName and showToast from the
@@ -28,6 +33,14 @@
   var PASSWORD_RULE = "לפחות 10 תווים";
   var RECOVERY_CODE_KEY = "haimunia:recoveryCode";
   var APP_NAME = "club";
+  // Q-70: the first run.
+  var INVITE_COOKIE = "hm_join";             // the plain 8-character club code, Safari -> the installed app
+  var INVITE_MAX_AGE = 7 * 24 * 3600;        // a week; cleared as soon as the member is in the club
+  var ONBOARD_KEY = "haimunia:onboardStep";  // "secure" (Face ID or the card still ahead), "migrate", or none
+  var RECOVERY_SAVED_KEY = "haimunia:recoverySaved"; // false for an account made here until the card is saved
+  var HANDOFF_PROBED_KEY = "haimunia:handoffProbed";
+  var GEN_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+  var PW_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 
   var S = {
     view: "", busy: false, error: "", errors: {}, drafts: {},
@@ -35,11 +48,13 @@
     user: null, profile: null, inClub: null, // inClub: null = unknown
     clubId: null, role: null, clubName: "",
     choice: null, firstRun: false, offline: false,
+    onboard: null, recoverySaved: true, hasCode: false,
   };
   var client = null;
   var libPromise = null;
   var scriptPromises = {};
   var joinToken = null; // the link's token or code, in memory only, never stored or sent anywhere but join_circle
+  var cookieToken = ""; // Q-70: the code the link page left in a cookie, read at start; used only before any choice
   var opener = null;
 
   function cfg() { return (window.HAIMUNIA_CONFIG && window.HAIMUNIA_CONFIG.cloud) || null; }
@@ -73,6 +88,21 @@
   }
   function installed() { return typeof isStandalone === "function" ? !!isStandalone() : false; }
   function onIOS() { return typeof isIOSDevice === "function" ? !!isIOSDevice() : false; }
+  // Q-70 (2): iOS 17.2+ copies Safari's cookies into a Home Screen app once, when it is installed, so the code the
+  // link page left here is the installed app's first-launch code. Plain code, a week, Lax, Secure; only read while
+  // this device has not chosen, and cleared on joining. probeHandoff measures whether it arrived.
+  function setInviteCookie(code) {
+    if (!isCode(code)) return;
+    try { document.cookie = INVITE_COOKIE + "=" + code + "; Max-Age=" + INVITE_MAX_AGE + "; Path=/; SameSite=Lax; Secure"; } catch (e) {}
+  }
+  function readInviteCookie() {
+    try {
+      var m = String(document.cookie || "").match(/(?:^|;\s*)hm_join=([^;]*)/);
+      var code = m ? normCode(decodeURIComponent(m[1])) : "";
+      return isCode(code) ? code : "";
+    } catch (e) { return ""; }
+  }
+  function clearInviteCookie() { try { document.cookie = INVITE_COOKIE + "=; Max-Age=0; Path=/; SameSite=Lax; Secure"; } catch (e) {} }
   function takeTokenFromAddress() {
     var t = parseToken(location.hash);
     if (!t) return;
@@ -159,6 +189,25 @@
     return "";
   }
   function toEmail(u) { return u + "@members.haimuniya.invalid"; }
+  function track(event) { try { if (window.HaimuniaUsage) window.HaimuniaUsage.count(event); } catch (e) {} }
+  // Rejection sampling: every symbol equally likely.
+  function randomFrom(alphabet, n) {
+    var out = "", limit = 256 - (256 % alphabet.length);
+    while (out.length < n) {
+      var bytes = new Uint8Array(n * 2);
+      crypto.getRandomValues(bytes);
+      for (var i = 0; i < bytes.length && out.length < n; i++) if (bytes[i] < limit) out += alphabet[bytes[i] % alphabet.length];
+    }
+    return out;
+  }
+  // Q-70 (5): readable, within USERNAME_RE, never typed: it is printed on the recovery card.
+  function genUsername() { return "haimunia_" + randomFrom(GEN_ALPHABET, 6); }
+  // 28 symbols of 57 (about 163 bits), never shown or kept: the way back in is Face ID or the recovery card.
+  function genPassword() { return randomFrom(PW_ALPHABET, 28); }
+  function setOnboard(step) { S.touched = true; S.onboard = step || null; try { dbSetSetting(ONBOARD_KEY, step || null).catch(function () {}); } catch (e) {} }
+  function setRecoverySaved(v) { S.touched = true; S.recoverySaved = !!v; try { dbSetSetting(RECOVERY_SAVED_KEY, !!v).catch(function () {}); } catch (e) {} changed(); }
+  function markRecoverySaved() { if (!S.recoverySaved) track("recovery_saved"); setRecoverySaved(true); }
+  function currentUsername() { return S.user && S.user.email ? String(S.user.email).split("@")[0] : ""; }
   function isRateLimit(err) { return !!err && (err.status === 429 || /rate.?limit|too many/i.test(String(err.message || err.code || ""))); }
   function isNetwork(err) { return !!err && (/failed to fetch|network|load failed|timed_out|not configured/i.test(String(err.message || "")) || err.name === "AuthRetryableFetchError"); }
   function authErrorText(err) {
@@ -209,7 +258,7 @@
   function nextView() {
     // Q-38b: a device that chose to connect and lost its session is told so (status), never sent back to
     // the first-run choice as if it had never had an account.
-    if (!signedIn()) return S.choice === "connected" ? "status" : "choice";
+    if (!signedIn()) return S.choice === "connected" ? "status" : "start";
     if (S.inClub === false) return "join";
     if (S.inClub && (!S.profile || !S.profile.display_name)) return "profile";
     return "status";
@@ -220,35 +269,85 @@
   function formValue(form, name) { var f = form.elements[name]; return f ? String(f.value || "") : ""; }
   function keepDrafts(form) { S.drafts = {}; Array.prototype.forEach.call(form.elements, function (f) { if (f.name && f.type !== "password") S.drafts[f.name] = f.value; }); }
 
-  async function doSignup(form) {
-    var username = normUser(formValue(form, "username"));
-    var password = formValue(form, "password");
-    var errs = {};
-    if (usernameError(username)) errs.username = usernameError(username);
-    if (passwordError(password)) errs.password = passwordError(password);
-    if (password !== formValue(form, "passwordConfirm")) errs.passwordConfirm = "הסיסמאות לא תואמות";
+  // ---- Q-70: joining with one typed field ---------------------------------------------------------------
+  // The 'הצטרפות' tap: an account (anonymous session with a Turnstile token, then a generated username and a
+  // random password), the club, the name, a recovery code kept on this phone, and a Face ID challenge, so the next
+  // tap can start the ceremony at once. A device that already has an account never makes a second one: a retry
+  // after a wrong code or a lost connection reuses it. From the moment the account exists, ONBOARD_KEY says
+  // "secure", so a closed app comes back to Face ID or the card, never to an account with no way back in.
+  function cleanName(v) { return String(v == null ? "" : v).replace(/\s+/g, " ").trim(); }
+  async function joinStatus(c, token) {
+    try {
+      var r = await c.rpc("join_circle", { p_token: token });
+      if (r.error) return isNetwork(r.error) ? "offline" : "error";
+      return r.data && typeof r.data === "object" ? String(r.data.status || "error") : "error";
+    } catch (e) { return "offline"; }
+  }
+  async function makeAccount(c) {
+    if (!S.user) {
+      var anon = await withCaptcha(function (t) { return c.auth.signInAnonymously(t ? { options: { captchaToken: t } } : undefined); });
+      if (anon.error) return authErrorText(anon.error) || "לא ניתן להתחבר כרגע, נסו שוב";
+      S.user = anon.data && anon.data.user;
+    }
+    var up = null;
+    // A generated name already taken (1 in 887 million) gets one more draw.
+    for (var i = 0; i < 2; i++) {
+      var email = toEmail(genUsername()), pw = genPassword();
+      up = await withCaptcha(function (t) { return c.auth.updateUser({ email: email, password: pw }, t ? { captchaToken: t } : undefined); });
+      if (!up.error || !/registered|exists|taken/i.test(String(up.error.message || ""))) break;
+    }
+    if (up.error) return authErrorText(up.error) || "פתיחת החשבון נכשלה, נסו שוב";
+    var ref = await c.auth.refreshSession().then(function (r) { return r; }, function () { return null; });
+    S.user = ref && ref.data && ref.data.session ? ref.data.session.user : (up.data && up.data.user);
+    setChoice("connected");
+    setOnboard("secure");
+    setRecoverySaved(false);
+    S.inClub = false; S.profile = null;
+    return "";
+  }
+  async function doJoinName(form) {
+    var name = cleanName(formValue(form, "displayName"));
+    var raw = formValue(form, "code");
     keepDrafts(form);
-    if (Object.keys(errs).length) return fail("signup", errs);
-    S.busy = true; S.error = ""; S.errors = {}; paint();
+    var errs = {};
+    if (name.length < 2 || name.length > 40) errs.displayName = "השם צריך להיות באורך 2 עד 40 תווים.";
+    var token = joinToken;
+    if (!token) {
+      if (raw && routeTransferCode(raw)) return;
+      token = parseToken(raw);
+      if (!token) errs.code = raw ? CODE_FORMAT_ERROR : "צריך את קוד המועדון: מדביקים אותו, או מקלידים 8 תווים.";
+    }
+    if (Object.keys(errs).length) return fail("join-name", errs);
+    if (!joinToken) track("manual_code_used");
+    joinToken = token;
+    S.busy = true; S.error = ""; S.errors = {}; S.view = "join-name"; paint();
     try {
       var c = await getClient();
-      if (!S.user) {
-        var anon = await withCaptcha(function (t) { return c.auth.signInAnonymously(t ? { options: { captchaToken: t } } : undefined); });
-        if (anon.error) return fail("signup", {}, authErrorText(anon.error) || "לא ניתן להתחבר כרגע, נסו שוב");
-        S.user = anon.data && anon.data.user;
+      if (!signedIn()) {
+        var bad = await makeAccount(c);
+        if (bad) return fail("join-name", {}, bad);
       }
-      var up = await withCaptcha(function (t) { return c.auth.updateUser({ email: toEmail(username), password: password }, t ? { captchaToken: t } : undefined); });
-      if (up.error) {
-        var taken = /registered|exists|taken/i.test(String(up.error.message || ""));
-        return fail("signup", taken ? { username: "שם הכניסה הזה כבר תפוס. בחרו שם אחר." } : {}, taken ? "" : (authErrorText(up.error) || "השמירה נכשלה, נסו שוב"));
+      var status = await joinStatus(c, token);
+      if (status !== "joined" && status !== "already_member") {
+        if (status === "invalid" || status === "circle_full" || status === "too_many_circles") { joinToken = null; clearInviteCookie(); }
+        return fail("join-name", {}, JOIN_TEXT[status] || JOIN_TEXT.error);
       }
-      var ref = await c.auth.refreshSession().then(function (r) { return r; }, function () { return null; });
-      S.user = ref && ref.data && ref.data.session ? ref.data.session.user : (up.data && up.data.user);
-      setChoice("connected");
-      offerSave(username, password);
-      S.drafts = {}; S.inClub = false; S.profile = null; // a new account is in no circle yet
-      await issueCode();
-    } catch (e) { fail("signup", {}, authErrorText(e) || "לא ניתן להתחבר כרגע, נסו שוב"); }
+      joinToken = null; clearInviteCookie();
+      try { await loadAccount(); } catch (e) { S.inClub = true; }
+      await saveProfile(name, (S.profile && S.profile.emoji) || "💪");
+      if (typeof setMemberName === "function") setMemberName(name); // eslint-disable-line no-undef
+      S.drafts = {};
+      await issueCodeQuiet();
+      goSecure("onboard");
+    } catch (e) { fail("join-name", {}, authErrorText(e) || "לא ניתן להתחבר כרגע, נסו שוב"); }
+  }
+  async function issueCodeQuiet() {
+    try {
+      var c = await getClient();
+      var r = await c.functions.invoke("issue-recovery-code", { body: {} });
+      if (!r.error && r.data && typeof r.data.recovery_code === "string") { S.code = r.data.recovery_code; keepRecoveryCode(S.code); return true; }
+    } catch (e) { /* the card screen offers a retry */ }
+    return false;
   }
 
   async function issueCode() {
@@ -309,7 +408,7 @@
     } catch (e) { status = "offline"; }
     S.busy = false;
     if (status === "joined" || status === "already_member") {
-      joinToken = null; S.drafts = {};
+      joinToken = null; S.drafts = {}; clearInviteCookie();
       try { await loadAccount(); } catch (e) { S.inClub = true; }
       // Q-37: the name from the welcome sheet becomes the club name, so the profile screen is skipped.
       // It still opens when there is no usable name, and the status screen can change it later.
@@ -345,14 +444,14 @@
       }
     } catch (e) {}
   }
-  async function signInAfterReset(username, password) {
+  async function signInAfterReset(username, password, generated) {
     try {
       var c = await getClient();
       var r = await withCaptcha(function (t) { return c.auth.signInWithPassword({ email: toEmail(username), password: password, options: t ? { captchaToken: t } : undefined }); });
       if (r.error) return false;
       setChoice("connected");
       await loadAccount();
-      offerSave(username, password);
+      if (!generated) offerSave(username, password);
       return true;
     } catch (e) { return false; }
   }
@@ -389,7 +488,7 @@
   // Q-38g (owner): the recovery code can be seen again while signed in on this phone. It is kept in the app's
   // own settings (IndexedDB), never sent anywhere, and forgotten on sign-out, account deletion or "delete
   // everything". Whoever holds this unlocked, signed-in phone already holds the account.
-  function keepRecoveryCode(code) { try { dbSetSetting(RECOVERY_CODE_KEY, code || null).catch(function () {}); } catch (e) {} }
+  function keepRecoveryCode(code) { S.touched = true; S.hasCode = !!code; try { dbSetSetting(RECOVERY_CODE_KEY, code || null).catch(function () {}); } catch (e) {} }
   function dropRecoveryCode() { keepRecoveryCode(null); }
   async function readRecoveryCode() { try { var v = await dbGetSetting(RECOVERY_CODE_KEY); return typeof v === "string" ? v : ""; } catch (e) { return ""; } }
   // One tap: a picture of the code, to the phone's share sheet (save to Photos, send to oneself); where files
@@ -403,14 +502,15 @@
       c.width = 1080; c.height = 600;
       g.fillStyle = cssVar("--surface"); g.fillRect(0, 0, c.width, c.height);
       g.fillStyle = cssVar("--chalk"); g.textAlign = "center"; g.direction = "rtl";
-      g.font = "700 46px Rubik, system-ui, sans-serif"; g.fillText("קוד השחזור של האימוניה", 540, 120);
+      g.font = "700 46px Rubik, system-ui, sans-serif"; g.fillText("כרטיס השחזור של האימוניה", 540, 120);
       if (username) { g.font = "400 36px Rubik, system-ui, sans-serif"; g.fillText("שם המשתמש: " + username, 540, 200); }
       g.direction = "ltr"; g.font = "800 72px ui-monospace, monospace"; g.fillText(code, 540, 330);
       g.direction = "rtl"; g.fillStyle = cssVar("--steel"); g.font = "400 32px Rubik, system-ui, sans-serif";
-      g.fillText("שומרים במקום בטוח. בעזרתו מחליפים סיסמה שנשכחה.", 540, 450);
+      g.fillText("שומרים במקום בטוח. איתו נכנסים לחשבון בטלפון חדש.", 540, 450);
       c.toBlob(function (b) { resolve(b); }, "image/png");
     });
   }
+  function cardText(uname, code) { return "כרטיס השחזור של האימוניה" + (uname ? "\nשם המשתמש: " + uname : "") + "\nקוד השחזור: " + code; }
   async function shareRecoveryCode() {
     var code = S.code;
     if (!code) return;
@@ -419,14 +519,15 @@
     try {
       if (blob && typeof File === "function") {
         var file = new File([blob], "haimunia-recovery-code.png", { type: "image/png" });
-        if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) { await navigator.share({ files: [file], title: "קוד השחזור של האימוניה" }); return; }
+        if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) { await navigator.share({ files: [file], title: "כרטיס השחזור של האימוניה" }); markRecoverySaved(); paint(); return; }
         var a = document.createElement("a");
         a.href = URL.createObjectURL(blob); a.download = "haimunia-recovery-code.png";
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(function () { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 10000);
+        markRecoverySaved(); paint();
         return;
       }
-      if (navigator.share) { await navigator.share({ title: "קוד השחזור של האימוניה", text: "קוד השחזור של האימוניה" + (uname ? " (" + uname + ")" : "") + ": " + code }); return; }
+      if (navigator.share) { await navigator.share({ title: "כרטיס השחזור של האימוניה", text: cardText(uname, code) }); markRecoverySaved(); paint(); return; }
     } catch (e) { /* the member closed the share sheet */ return; }
     if (typeof showToast === "function") showToast("אפשר להעתיק את הקוד ולשמור אותו.");
   }
@@ -491,7 +592,7 @@
       }
     } catch (e) { PK.prep = null; }
     finally { PK.loading = false; }
-    if (!had && el("connectBody") && /^(login|forgot|choice|status)$/.test(S.view || "choice")) paint();
+    if (!had && el("connectBody") && /^(login|forgot|start|status)$/.test(S.view || "start")) paint();
     startConditionalPasskey();
   }
   function startConditionalPasskey() {
@@ -556,17 +657,151 @@
       await afterPasskeySignIn();
     } catch (e) { fail(from, {}, passkeyError(e)); }
   }
-  // After sign-up's (or a recovery's) code screen, and from the status screen. The answer is shown as a toast;
-  // a cancel or a phone without Face ID changes nothing, since the password still works.
-  async function doPasskeyRegister(then) {
+  // ---- Q-70: turning Face ID on, in the tap ------------------------------------------------------------
+  // The same split as the sign-in (Q-52): the registration challenge is fetched before the button shows, and the
+  // tap calls navigator.credentials.create with nothing awaited first. The one-call registerPasskey awaited its
+  // own fetch first, so on an iPhone it lost the tap and never started Face ID (the step after sign-up up to 3.22).
+  var RG = { prep: null, at: 0, loading: false, failed: false };
+  function regSplit(c) { return !!(c && c.auth && c.auth._startPasskeyRegistration && c.auth._verifyPasskeyRegistration); }
+  function canRegister() { return passkeyReady() && !!client && (regSplit(client) || !!(client.auth && client.auth.registerPasskey)); }
+  async function prepareRegistration() {
+    if (!passkeyReady() || RG.loading || !signedIn()) return;
+    if (RG.prep && Date.now() - RG.at < 120000) return;
+    RG.loading = true; RG.failed = false;
+    try {
+      var c = await getClient();
+      if (regSplit(c)) {
+        var r = await c.auth._startPasskeyRegistration();
+        RG.prep = r && !r.error && r.data && r.data.options ? r.data : null; RG.at = Date.now();
+        RG.failed = !RG.prep;
+      }
+    } catch (e) { RG.prep = null; RG.failed = true; }
+    finally { RG.loading = false; }
+    if (isOpen() && (S.view === "secure" || S.view === "status")) paint();
+  }
+  function toCreationOptions(o, label) {
+    var r = null;
+    try { if (window.PublicKeyCredential && PublicKeyCredential.parseCreationOptionsFromJSON) r = PublicKeyCredential.parseCreationOptionsFromJSON(o); } catch (e) { r = null; }
+    if (!r) {
+      r = Object.assign({}, o, { challenge: b64uToBuf(o.challenge), user: Object.assign({}, o.user, { id: b64uToBuf(o.user && o.user.id) }) });
+      if (Array.isArray(o.excludeCredentials)) r.excludeCredentials = o.excludeCredentials.map(function (c) { return Object.assign({}, c, { id: b64uToBuf(c.id) }); });
+    }
+    // Q-70 (5): the phone's sheet and its passwords list show user.name and user.displayName, which Supabase fills
+    // with the synthetic address. They are labels only: the account is user.id, which stays the server's, and
+    // neither name is part of what the server verifies. So the member's own name goes there.
+    if (label && r.user) r.user = Object.assign({}, r.user, { name: label, displayName: label });
+    return r;
+  }
+  function regJSON(c) {
+    try { if (c && typeof c.toJSON === "function") return c.toJSON(); } catch (e) { /* by hand below */ }
+    var r = c.response;
+    return { id: c.id, rawId: c.id, type: c.type || "public-key", authenticatorAttachment: c.authenticatorAttachment || undefined,
+      clientExtensionResults: c.getClientExtensionResults ? c.getClientExtensionResults() : {},
+      response: { attestationObject: bufToB64u(r.attestationObject), clientDataJSON: bufToB64u(r.clientDataJSON) } };
+  }
+  function passkeyLabel() {
+    var n = cleanName(memberName()).slice(0, 40);
+    return n ? n + " · האימוניה" : currentUsername();
+  }
+  // done(ok) runs after the answer. Without the split calls (an older vendored build, tests) the one-call path.
+  function doPasskeyCreate(done) {
+    if (S.busy) return;
+    var prep = RG.prep;
+    if (!prep || !client || !regSplit(client)) { legacyRegister(done); return; }
+    track("passkey_started");
+    var p;
+    // Nothing awaited before this call: it runs inside the tap.
+    try { p = navigator.credentials.create({ publicKey: toCreationOptions(prep.options, passkeyLabel()) }); }
+    catch (e) { RG.prep = null; track("passkey_cancelled"); done(false); return; }
+    RG.prep = null;
+    S.busy = true; S.error = ""; paint();
+    p.then(function (cred) {
+      if (!cred) throw new Error("NotAllowedError");
+      return client.auth._verifyPasskeyRegistration({ challengeId: prep.challenge_id, credential: regJSON(cred) });
+    }).then(function (r) {
+      if (r && r.error) throw r.error;
+      S.busy = false; track("passkey_completed"); done(true);
+    }, function () { S.busy = false; track("passkey_cancelled"); done(false); });
+  }
+  async function legacyRegister(done) {
     var ok = false;
+    track("passkey_started");
     try {
       var c = await getClient();
       if (c.auth.registerPasskey) { var r = await c.auth.registerPasskey(); ok = !r.error; }
     } catch (e) { ok = false; }
-    if (typeof showToast === "function") showToast(ok ? "" + passkeyName() + " הופעל. בפעם הבאה נכנסים במבט." : "" + passkeyName() + " לא הופעל. אפשר להפעיל אחר כך במסך המועדון.");
-    then();
+    track(ok ? "passkey_completed" : "passkey_cancelled");
+    done(ok);
   }
+  // From the status screen: the answer is a toast; a cancel changes nothing.
+  function registerFromStatus() {
+    doPasskeyCreate(function (ok) {
+      if (typeof showToast === "function") showToast(ok ? "" + passkeyName() + " הופעל. בפעם הבאה נכנסים במבט." : "" + passkeyName() + " לא הופעל. אפשר לנסות שוב במסך המועדון.");
+      paint(); setTimeout(prepareRegistration, 0);
+    });
+  }
+  // ---- Q-70: after the account: Face ID, else the card; then the old log; then רישום ----------------------
+  // from: "onboard" (the first run), "recover" (the card's sign-in: the new card must be seen after), or "code"
+  // (after a password reset's code screen).
+  function goSecure(from) {
+    S.busy = false; S.error = ""; S.secureFrom = from || "onboard";
+    if (canRegister()) { S.view = "secure"; paint(); prepareRegistration(); return; }
+    if (S.secureFrom === "code") { afterCodeScreen(); return; }
+    // No Face ID on this device: the same account, and the card is the way back, shown at once.
+    S.view = "card"; paint();
+  }
+  function secureDone(ok) {
+    if (!ok) setTimeout(prepareRegistration, 0); // a fresh challenge for the retry
+    if (S.secureFrom === "code") {
+      if (typeof showToast === "function") showToast(ok ? passkeyName() + " הופעל. בפעם הבאה נכנסים במבט." : passkeyName() + " לא הופעל. אפשר להפעיל אחר כך במסך המועדון.");
+      afterCodeScreen(); return;
+    }
+    if (ok && S.secureFrom === "onboard") {
+      if (typeof showToast === "function") showToast(passkeyName() + " הופעל. בפעם הבאה נכנסים במבט.");
+      goMigrate(); return;
+    }
+    // A cancel, or a recovery (whose new card must be seen): the card, now.
+    S.view = "card";
+    S.error = ok ? "" : passkeyName() + " לא הופעל. שומרים את כרטיס השחזור, ואפשר לנסות שוב.";
+    paint();
+  }
+  function goMigrate() {
+    S.busy = false; S.error = "";
+    if (typeof hasAnyMemberData === "function" && hasAnyMemberData()) { finishOnboarding(); return; } // eslint-disable-line no-undef
+    setOnboard("migrate");
+    S.view = "restore-offer"; paint();
+  }
+  function finishOnboarding() {
+    setOnboard(null);
+    try { dbSetSetting(RESTORE_OFFERED_KEY, true).catch(function () {}); } catch (e) {}
+    track("dashboard_reached");
+    try { if (typeof tab !== "undefined") tab = "add"; } catch (e) {} // eslint-disable-line no-undef
+    close();
+  }
+  function needsRecoverySave() { return signedIn() && S.hasCode && !S.recoverySaved; }
+
+  // ---- Q-70: getting back in with the card alone -------------------------------------------------------
+  // The card's username and code; the new password is random and never shown (recover-password rotates the code,
+  // ends every session and removes every passkey), then Face ID on the next tap, then the new card.
+  async function doRecoverCard(form) {
+    var username = normUser(formValue(form, "username"));
+    var code = formValue(form, "recoveryCode");
+    keepDrafts(form);
+    var errs = {};
+    if (usernameError(username)) errs.username = usernameError(username);
+    if (String(code).replace(/[^A-Za-z0-9]/g, "").length !== 16) errs.recoveryCode = "קוד השחזור הוא 16 תווים, למשל 7K2M-QX9D-4HNC-WB8F.";
+    if (Object.keys(errs).length) return fail("recover-card", errs);
+    S.busy = true; S.error = ""; S.errors = {}; paint();
+    var pw = genPassword();
+    var r = await invokeFn("recover-password", { username: username, recovery_code: code, new_password: pw });
+    if (!r.ok) return fail("recover-card", {}, r.network ? NET_FAIL : "שם המשתמש או קוד השחזור לא נכונים.");
+    var ok = await signInAfterReset(username, pw, true);
+    if (!ok) return fail("recover-card", {}, NET_FAIL);
+    S.drafts = {};
+    if (typeof r.data.recovery_code === "string") { S.code = r.data.recovery_code; keepRecoveryCode(S.code); setRecoverySaved(false); }
+    goSecure("recover");
+  }
+
   function afterCodeScreen() {
     S.code = ""; S.saved = false;
     S.view = nextView();
@@ -584,7 +819,7 @@
     if (!isCode(code)) return;
     joinToken = code;
     if (signedIn() && S.inClub === false) { open("join", false); joinWithToken(code); return; }
-    open(signedIn() ? nextView() : "signup", false);
+    open(signedIn() ? nextView() : "join-name", false);
   }
   // Q-42: the first sign-in on an empty installed app offers the old log back (once per device).
   var RESTORE_OFFERED_KEY = "haimunia:restoreOffered";
@@ -602,17 +837,21 @@
     if (!t) return fail("join", { link: CODE_FORMAT_ERROR });
     joinWithToken(t);
   }
-  // The first screen's code field: keep the code in memory and go on to the account. join_circle runs
-  // after the recovery code, as it does for a link.
-  function doCodeFirst(form) {
-    var raw = formValue(form, "link");
-    S.drafts = { link: raw };
-    var t = parseToken(raw);
-    if (!t && routeTransferCode(raw)) return;
-    if (!t) return fail("choice", { link: CODE_FORMAT_ERROR });
-    joinToken = t; S.drafts = {};
-    if (signedIn()) { setChoice("connected"); joinWithToken(t); return; }
-    S.view = "signup"; paint();
+  // Q-70: 'הדבקת קוד המועדון' reads the clipboard inside the tap (iOS needs the gesture, and asks once). The
+  // field is filled in place, so the name already typed stays. A transfer code is not taken as a club code.
+  function pasteCode() {
+    var inp = el("connect-code"), note = el("connectPasteNote");
+    var say = function (t) { if (note) note.textContent = t; };
+    var none = function () { say("בלוח אין קוד מועדון. מקלידים אותו בשדה."); if (inp) { try { inp.focus(); } catch (e) {} } };
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") { none(); return; }
+    var p;
+    try { p = navigator.clipboard.readText(); } catch (e) { none(); return; }
+    p.then(function (txt) {
+      var code = parseToken(txt);
+      if (!code || !isCode(code)) { none(); return; }
+      if (inp) { inp.value = codeGroups(code); inp.removeAttribute("aria-invalid"); }
+      say("הקוד הודבק.");
+    }, none);
   }
   function autoName() {
     var n = String(typeof userName === "string" ? userName : "").replace(/\s+/g, " ").trim();
@@ -649,7 +888,7 @@
     S.user = null; S.profile = null; S.inClub = null; S.clubId = null; S.role = null; S.drafts = {};
     changed();
     setChoice("offline");
-    S.view = "choice"; paint();
+    S.view = "start"; paint();
     if (typeof showToast === "function") showToast("התנתקתם. האימונים נשארים בטלפון.");
   }
   // Account deletion (backend delete_my_account, haimunia-app-demo 202611150002): the server deletes the
@@ -700,7 +939,7 @@
     S.user = null; S.profile = null; S.inClub = null; S.clubId = null; S.role = null; S.clubName = ""; S.drafts = {}; joinToken = null;
     setChoice("offline");
     changed();
-    S.view = "choice";
+    S.view = "start";
     // showToast only queues the toast; close() renders the app, which shows it.
     if (typeof showToast === "function") showToast("החשבון נמחק. האימונים נשארים בטלפון.");
     close();
@@ -710,6 +949,7 @@
   function forget() {
     try { localStorage.removeItem(AUTH_STORAGE_KEY); } catch (e) {}
     S.user = null; S.profile = null; S.inClub = null; S.clubId = null; S.role = null; S.choice = null; joinToken = null;
+    S.onboard = null; S.recoverySaved = true; cookieToken = "";
     dropRecoveryCode();
     changed();
   }
@@ -750,6 +990,13 @@
   function forgotLink() { return '<div style="text-align:center;"><button type="button" class="link-btn link-btn--tap join-forgot" data-connect="go-forgot">שכחתי סיסמה</button></div>'; }
   function hhmm(iso) { var d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }); }
   function codeGroups(code) { return code.slice(0, 4) + " " + code.slice(4); }
+  // Q-70 (4): the card is the username and the code together; either alone recovers nothing.
+  function recoveryCardHtml() {
+    var u = currentUsername();
+    return '<div class="recovery-card" id="connectRecoveryCard">' +
+      (u ? '<div class="recovery-card-label">שם המשתמש</div><div class="recovery-card-value" dir="ltr" id="connectCardUser">' + esc(u) + "</div>" : "") +
+      '<div class="recovery-card-label">קוד השחזור</div><div class="recovery-card-value" dir="ltr" id="connectRecoveryCode">' + esc(S.code) + "</div></div>";
+  }
   var PIC = {
     share: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>',
     add: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/></svg>',
@@ -823,44 +1070,77 @@
   }
 
   function viewHtml() {
-    var v = S.view || "choice";
-    if (v === "choice") {
-      // Q-37: the code is the first thing asked. A link already carries it, so the button goes on.
-      // Q-42: one primary action (the code) and one secondary (an existing account); the rest is folded.
-      return head("הצטרפות למועדון", "האימונים שלכם נשמרים רק בטלפון, גם בלי חיבור. כדי להצטרף, מקלידים את קוד ההצטרפות. הקוד נמצא בקבוצת המועדון, או ב-QR שבמועדון.") +
+    var v = S.view || "start";
+    if (v === "start" || v === "choice") {
+      // Q-70 screen 2: three choices, one of them filled.
+      return head("האימוניה", "יומן האימונים שלכם. נשמר בטלפון, גם בלי חיבור.") +
+        (joinToken ? '<div class="join-lead" id="connectCodeReady">קוד המועדון כבר כאן.</div>' : "") +
+        btn("הצטרפות למועדון", 'data-connect="go-join-name"') +
+        '<div style="text-align:center; margin-bottom:10px;">' + btn("כבר יש לי חשבון", 'data-connect="go-login"', "chip-btn") + "</div>" +
+        '<div style="text-align:center;">' + linkBtn("המשך בלי מועדון", 'data-connect="offline"') + "</div>" +
+        // The welcome sheet's note, kept on the first screen: usage is counted, and where to turn it off.
+        '<p id="connectUsageNote" class="welcome-usage-note">האפליקציה סופרת שימוש בלי שם ובלי פרטים מהאימונים. ' +
+        '<button type="button" class="link-btn link-btn--tap" data-action="open-usage-setting">אפשר לכבות בהגדרות</button></p>';
+    }
+    if (v === "join-name") {
+      if (S.busy) return head("מצטרפים למועדון…", "פותחים חשבון ומצטרפים. רגע אחד.");
+      // Q-70 screen 3: the one typed field. The code is already here (link or cookie), or one paste away.
+      return head("איך קוראים לך?", "השם שחברי המועדון יראו. אפשר בעברית.") + bigErrorHtml() +
+        '<form id="connectForm" data-connect-form="join-name" novalidate>' +
+        fieldHtml("displayName", "השם שלך", "text", 'autocomplete="name" dir="auto" maxlength="40" enterkeyhint="go"') +
         (joinToken
-          ? '<div class="join-lead">קוד ההצטרפות מוכן.</div>' + btn("המשך", 'data-connect="go-signup"')
-          : '<form id="connectForm" data-connect-form="code-first" novalidate>' + codeFieldHtml("קוד הצטרפות (8 תווים)") + submitBtn("המשך") + "</form>") +
-        '<div style="text-align:center;">' + linkBtn("כבר יש לי חשבון", 'data-connect="go-login"') + "</div>" +
-        '<details class="more-options" id="connectMoreOptions"><summary>אפשרויות נוספות</summary>' +
-        '<div style="text-align:center;">' + linkBtn("להישאר בלי חיבור", 'data-connect="offline"') + "</div>" +
-        (joinToken ? "" : '<div style="text-align:center;">' + linkBtn("יצירת חשבון בלי קוד", 'data-connect="go-signup"') + "</div>") +
-        "</details>";
+          ? '<div class="join-lead" id="connectCodeReady">קוד המועדון מוכן.</div>'
+          : '<div class="join-paste">' + btn("הדבקת קוד המועדון", 'data-connect="paste-code" id="connectPasteCode"', "chip-btn") +
+            '<div id="connectPasteNote" class="join-hint" role="status"></div></div>' + codeFieldHtml("או מקלידים את הקוד (8 תווים)", "code")) +
+        submitBtn("הצטרפות") + "</form>" +
+        (signedIn() ? "" : '<div style="text-align:center;">' + linkBtn("כבר יש לי חשבון", 'data-connect="go-login"') + "</div>") +
+        '<div style="text-align:center;">' + linkBtn("חזרה", 'data-connect="go-start"') + "</div>";
+    }
+    if (v === "secure") {
+      if (S.busy) return head("רגע…");
+      return head("כניסה מאובטחת עם " + passkeyName(), "בפעם הבאה נכנסים במבט, בלי שם משתמש ובלי סיסמה.") + bigErrorHtml() +
+        (RG.prep || (client && !regSplit(client))
+          ? btn("אישור עם " + passkeyName(), 'data-connect="passkey-create"')
+          : RG.failed
+            ? '<div class="join-err" role="alert">לא הצלחנו להכין את ' + esc(passkeyName()) + ". בודקים את החיבור.</div>" + btn("ניסיון חוזר", 'data-connect="secure-retry"')
+            : '<div class="join-lead" id="connectSecurePrep" role="status">מכינים…</div>') +
+        '<div style="text-align:center;">' + linkBtn("לא עכשיו", 'data-connect="secure-skip"') + "</div>";
+    }
+    if (v === "card") {
+      // Q-70: the recovery card in the flow: shown at once when Face ID is not on, and after every recovery.
+      return head("כרטיס השחזור שלך", "איתו נכנסים לחשבון בטלפון חדש, גם בלי " + passkeyName() + ". שומרים אותו כתמונה או שולחים לעצמכם.") + bigErrorHtml() +
+        (S.code
+          ? recoveryCardHtml() + btn(S.recoverySaved ? "נשמר. לשמור שוב" : "שמירה כתמונה או שליחה", 'data-connect="share-code"') +
+            '<div style="text-align:center; margin-bottom:10px;">' + btn(S.copied ? "הועתק" : "העתקה", 'data-connect="copy-code"', "chip-btn") + "</div>"
+          : '<div class="join-err" role="alert">לא הצלחנו ליצור קוד שחזור. בודקים את החיבור.</div>' + btn("ניסיון חוזר", 'data-connect="card-retry"')) +
+        (S.secureFrom !== "code" && canRegister() && S.error ? '<div style="text-align:center;">' + linkBtn("ניסיון חוזר עם " + passkeyName(), 'data-connect="go-secure"') + "</div>" : "") +
+        '<div style="text-align:center;">' + btn("המשך", 'data-connect="card-done"', "btn-secondary card-done-btn") + "</div>";
+    }
+    if (v === "recover-card") {
+      if (S.busy) return head("רגע…");
+      return head("כניסה עם כרטיס השחזור", "שם המשתמש וקוד השחזור, כמו שהם בכרטיס.") + bigErrorHtml() +
+        '<form id="connectForm" data-connect-form="recover-card" novalidate>' +
+        fieldHtml("username", "שם המשתמש", "text", 'autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" maxlength="24" placeholder="haimunia_abc234"') +
+        fieldHtml("recoveryCode", "קוד שחזור (16 תווים)", "text", 'autocomplete="off" autocapitalize="characters" spellcheck="false" dir="ltr" maxlength="24" placeholder="XXXX-XXXX-XXXX-XXXX"') +
+        submitBtn("כניסה") + "</form>" +
+        '<div style="text-align:center;">' + linkBtn("חזרה", 'data-connect="go-login"') + "</div>";
     }
     if (v === "install") {
       var jc = isCode(joinToken) ? joinToken : "";
       var ios = onIOS();
-      return '<div class="join-lead">מצטרפים מתוך האפליקציה. מתקינים אותה במסך הבית, ואז מקלידים בה את הקוד הזה:</div>' +
+      return '<div class="join-lead" id="connectInviteLead">הוזמנתם למועדון האימוניה. מתקינים את האפליקציה במסך הבית ופותחים אותה משם: הקוד יחכה שם. אם לא, מדביקים אותו:</div>' +
         '<div class="join-code-label">קוד ההצטרפות שלכם</div>' +
         '<div class="join-code-big" dir="ltr" id="connectJoinCode" aria-label="' + esc(jc.split("").join(" ")) + '">' + esc(codeGroups(jc)) + "</div>" +
         '<div style="text-align:center; margin-bottom:16px;">' + btn(S.copied ? "הקוד הועתק" : "העתקת הקוד", 'data-connect="copy-join-code"', "chip-btn") + "</div>" +
         (canPromptInstall() && browserKind() !== "inapp"
           ? btn("התקנה", 'data-connect="install-prompt"')
           : '<div class="join-field-label">איך מתקינים</div>' + stepsHtml(ios)) +
-        '<div class="join-after" id="connectInstallAfter">אחרי ההתקנה: פותחים את האימוניה מהאייקון במסך הבית, ומקלידים את הקוד.</div>' +
+        '<div class="join-after" id="connectInstallAfter">אחרי ההתקנה: פותחים את האימוניה מהאייקון במסך הבית.</div>' +
         // An iPhone's home-screen app has its own storage, so joining in Safari would leave the app signed out.
         // Q-42: on Android too the installed app is where the member should be; only a computer may go on here.
-        (ios || /Android/i.test(String(navigator.userAgent || "")) ? "" : '<div style="text-align:center;">' + linkBtn("להמשיך כאן בדפדפן", 'data-connect="install-skip"') + "</div>");
-    }
-    if (v === "signup") {
-      return head("יצירת חשבון", "שם וסיסמה לכניסה מכל מכשיר. שם הכניסה הוא רק בשבילכם. אין צורך באימייל או בטלפון.") + errorHtml() +
-        '<form id="connectForm" data-connect-form="signup" novalidate>' +
-        fieldHtml("username", "שם לכניסה", "text", 'autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" maxlength="24"', USERNAME_RULE + ", בלי עברית") +
-        fieldHtml("password", "סיסמה", "password", 'autocomplete="new-password" dir="ltr" maxlength="72"', PASSWORD_RULE) +
-        fieldHtml("passwordConfirm", "סיסמה שוב", "password", 'autocomplete="new-password" dir="ltr" maxlength="72"') +
-        submitBtn("יצירת חשבון") + "</form>" +
-        (joinToken ? '<div style="text-align:center;">' + linkBtn("כבר יש לי חשבון", 'data-connect="go-login"') + "</div>" : "") +
-        '<div style="text-align:center;">' + linkBtn("חזרה", 'data-connect="go-choice"') + "</div>";
+        (ios || /Android/i.test(String(navigator.userAgent || "")) ? "" : '<div style="text-align:center;">' + linkBtn("להמשיך כאן בדפדפן", 'data-connect="install-skip"') + "</div>") +
+        // Q-70: a member who does not install can still log, here, now (the log stays in this browser).
+        '<div style="text-align:center;">' + linkBtn("בינתיים רק לרשום אימון כאן", 'data-connect="install-later"') + "</div>";
     }
     if (v === "login") {
       return head("כניסה לחשבון") + errorHtml() +
@@ -868,8 +1148,9 @@
         '<form id="connectForm" data-connect-form="login" novalidate>' +
         fieldHtml("username", "שם לכניסה", "text", 'autocomplete="username webauthn" autocapitalize="none" spellcheck="false" dir="ltr" maxlength="24"') +
         fieldHtml("password", "סיסמה", "password", 'autocomplete="current-password" dir="ltr" maxlength="72"') +
-        submitBtn("כניסה") + "</form>" + forgotLink() +
-        '<div style="text-align:center;">' + linkBtn("חזרה", 'data-connect="go-choice"') + "</div>";
+        submitBtn("כניסה") + "</form>" +
+        '<div style="text-align:center;">' + linkBtn("יש לי כרטיס שחזור", 'data-connect="go-recover-card"') + "</div>" + forgotLink() +
+        '<div style="text-align:center;">' + linkBtn("חזרה", 'data-connect="go-start"') + "</div>";
     }
     if (v === "forgot") {
       if (S.busy) return head("רגע…");
@@ -885,15 +1166,11 @@
         '<div style="text-align:center;">' + linkBtn("חזרה", 'data-connect="go-login"') + "</div>";
     }
     if (v === "restore-offer") {
-      return head("להעביר לכאן את האימונים?", "היומן בטלפון הזה ריק. אם יש לכם אימונים מהאפליקציה הישנה או מגיבוי, מעבירים אותם עכשיו.") +
-        btn("יש לי קוד העברה (21 תווים)", 'data-connect="restore-transfer"') +
+      // Q-70 screen 4. Never blocks: אין לי goes on, and the transfer stays in Settings (העברת אימונים).
+      return head("יש לך אימונים קודמים?", "מהאפליקציה הישנה או מטלפון אחר. מעבירים עם קוד ההעברה (21 תווים), או מקובץ גיבוי.") +
+        btn("העברת אימונים", 'data-connect="restore-transfer"') +
         '<div style="text-align:center; margin-bottom:10px;">' + btn("שחזור מקובץ גיבוי", 'data-connect="restore-file"', "chip-btn") + "</div>" +
-        '<div style="text-align:center;">' + linkBtn("לא עכשיו", 'data-connect="restore-skip"') + "</div>";
-    }
-    if (v === "passkey") {
-      return head("כניסה מהירה עם " + passkeyName() + "", "בפעם הבאה נכנסים במבט אחד, בלי להקליד סיסמה. הסיסמה נשארת לגיבוי.") +
-        btn("הפעלת " + passkeyName() + "", 'data-connect="passkey-register"') +
-        '<div style="text-align:center;">' + linkBtn("לא עכשיו", 'data-connect="passkey-skip"') + "</div>";
+        '<div style="text-align:center;">' + linkBtn("אין לי", 'data-connect="restore-skip"') + "</div>";
     }
     if (v === "code") {
       if (S.busy) return head("רגע, מכינים קוד שחזור…");
@@ -906,11 +1183,12 @@
         '<button type="button" class="save-btn" data-connect="after-code" style="max-width:none;"' + (S.saved ? "" : " disabled") + ">המשך</button>";
     }
     if (v === "code-view") {
-      return head("קוד השחזור שלכם", "שמור בטלפון הזה כל עוד מחוברים. בעזרתו מחליפים סיסמה שנשכחה.") +
+      return head("כרטיס השחזור שלכם", "איתו נכנסים לחשבון בטלפון חדש. שמור בטלפון הזה כל עוד מחוברים.") +
         (S.code
-          ? '<div dir="ltr" id="connectRecoveryCode" style="text-align:center; font-family:ui-monospace,monospace; font-weight:800; font-size:var(--fs-5); letter-spacing:1px; padding:14px 8px; border:1px solid var(--border); border-radius:12px; background:var(--surface2); margin-bottom:12px; user-select:all;">' + esc(S.code) + "</div>" +
+          ? recoveryCardHtml() +
             btn("שמירה כתמונה או שליחה", 'data-connect="share-code"') +
-            '<div style="text-align:center; margin-bottom:12px;">' + btn(S.copied ? "הועתק" : "העתקה", 'data-connect="copy-code"', "chip-btn") + "</div>"
+            '<div style="text-align:center; margin-bottom:12px;">' + btn(S.copied ? "הועתק" : "העתקה", 'data-connect="copy-code"', "chip-btn") + "</div>" +
+            (S.recoverySaved ? "" : '<div style="text-align:center;">' + linkBtn("כבר שמרתי את הכרטיס", 'data-connect="card-saved"') + "</div>")
           : '<div class="join-lead">הקוד לא שמור בטלפון הזה. אפשר ליצור קוד חדש; הקודם יפסיק לעבוד.</div>') +
         '<div style="text-align:center;">' + linkBtn(S.code ? "קוד חדש במקומו" : "יצירת קוד חדש", 'data-connect="retry-code"') + "</div>" +
         '<div style="text-align:center;">' + linkBtn("חזרה", 'data-connect="go-status"') + "</div>";
@@ -966,20 +1244,24 @@
       '<div style="color:var(--steel); font-size:var(--fs-1); margin-top:4px;">האימונים והמשקלים שלכם נשארים בטלפון הזה. למועדון נשלחים רק אימונים שבחרתם לשתף.</div></div>' +
       (S.inClub === false ? btn("הצטרפות למועדון", 'data-connect="go-join"') : "") +
       (S.inClub ? '<div style="text-align:center;">' + linkBtn("שינוי השם והאימוג׳י במועדון", 'data-connect="go-profile"') + "</div>" : "") +
-      (signedIn() && passkeyReady() ? '<div style="text-align:center;">' + linkBtn("הפעלת כניסה עם " + passkeyName() + "", 'data-connect="passkey-register-status"') + "</div>" : "") +
-      (signedIn() ? '<div style="text-align:center;">' + linkBtn("קוד השחזור שלי", 'data-connect="go-code-view"') + "</div>" : "") +
+      (signedIn() && passkeyReady() && (RG.prep || (client && !regSplit(client) && client.auth.registerPasskey))
+        ? '<div style="text-align:center;">' + linkBtn("הפעלת כניסה עם " + passkeyName() + "", 'data-connect="passkey-register-status"') + "</div>"
+        : (signedIn() && passkeyReady() && client && regSplit(client) ? (setTimeout(prepareRegistration, 0), "") : "")) +
+      (signedIn() ? '<div style="text-align:center;">' + linkBtn("כרטיס השחזור שלי", 'data-connect="go-code-view"') + "</div>" : "") +
       '<div style="text-align:center;">' + linkBtn("התנתקות", 'data-connect="signout"') + "</div>" +
       (signedIn() ? '<div style="text-align:center; margin-top:14px;">' + btn("מחיקת החשבון", 'data-connect="go-delete"', "chip-btn danger") + "</div>" : "");
   }
 
-  var TITLES = { choice: "חיבור", signup: "יצירת חשבון", login: "כניסה", code: "קוד שחזור", "code-view": "קוד שחזור", join: "הצטרפות למועדון", install: "הצטרפות למועדון", forgot: "שכחתי סיסמה", passkey: "" + passkeyName() + "", "restore-offer": "העברת אימונים", profile: "פרופיל במועדון", status: "המועדון", delete: "מחיקת החשבון" };
+  var TITLES = { start: "ברוכים הבאים", choice: "ברוכים הבאים", "join-name": "הצטרפות למועדון", secure: "כניסה מאובטחת", card: "כרטיס שחזור", "recover-card": "כרטיס שחזור",
+    login: "כניסה", code: "קוד שחזור", "code-view": "כרטיס שחזור", join: "הצטרפות למועדון", install: "הצטרפות למועדון", forgot: "שכחתי סיסמה",
+    "restore-offer": "אימונים קודמים", profile: "פרופיל במועדון", status: "המועדון", delete: "מחיקת החשבון" };
   function paint() {
     var body = el("connectBody");
     if (!body) return;
     var hadFocus = document.activeElement && body.contains(document.activeElement) ? document.activeElement.id : "";
     body.innerHTML = viewHtml();
     var t = el("connectTitle");
-    if (t) t.textContent = (S.view === "passkey" ? passkeyName() : TITLES[S.view || "choice"]) || "חיבור";
+    if (t) t.textContent = TITLES[S.view || "start"] || "חיבור";
     var x = el("connectCloseBtn");
     // Q-54: the close button is always there (a sheet a keyboard or screen-reader user cannot leave is a trap); the
     // first run can be reopened from רישום and from the מועדון tab.
@@ -1027,9 +1309,19 @@
     if (!t) return;
     var a = t.getAttribute("data-connect");
     S.error = ""; S.errors = {};
-    if (a === "go-signup") { S.view = "signup"; paint(); }
+    if (a === "go-join-name") { S.view = "join-name"; paint(); }
     else if (a === "go-login") { S.view = "login"; paint(); }
-    else if (a === "go-choice") { S.view = "choice"; paint(); }
+    else if (a === "go-start" || a === "go-choice") { S.view = "start"; paint(); }
+    else if (a === "go-recover-card") { S.drafts = {}; S.view = "recover-card"; paint(); }
+    else if (a === "paste-code") { pasteCode(); }
+    else if (a === "passkey-create") { doPasskeyCreate(secureDone); }
+    else if (a === "secure-retry") { prepareRegistration(); }
+    else if (a === "secure-skip") { if (S.secureFrom === "code") afterCodeScreen(); else { S.view = "card"; paint(); } }
+    else if (a === "go-secure") { goSecure(S.secureFrom || "onboard"); }
+    else if (a === "card-retry") { issueCodeQuiet().then(function () { paint(); }); }
+    else if (a === "card-saved") { markRecoverySaved(); paint(); }
+    else if (a === "card-done") { if (S.onboard) goMigrate(); else { S.code = ""; S.view = nextView(); paint(); } }
+    else if (a === "install-later") { close(); }
     else if (a === "go-join") { S.view = "join"; paint(); }
     else if (a === "go-forgot") { S.drafts = {}; S.view = "forgot"; paint(); }
     else if (a === "go-code-view") { if (signedIn()) readRecoveryCode().then(function (c) { S.code = c; S.copied = false; S.view = "code-view"; paint(); }); }
@@ -1047,14 +1339,17 @@
     else if (a === "install-prompt") { if (typeof installApp === "function") installApp(); } // eslint-disable-line no-undef
     else if (a === "restore-transfer" || a === "restore-file" || a === "restore-skip") {
       try { dbSetSetting(RESTORE_OFFERED_KEY, true).catch(function () {}); } catch (err) {}
-      if (a === "restore-skip") { S.view = nextView(); paint(); }
-      else { close(); if (a === "restore-transfer" && window.haimuniaTransfer) window.haimuniaTransfer.open("take"); if (a === "restore-file" && typeof triggerImport === "function") triggerImport(); } // eslint-disable-line no-undef
+      if (a === "restore-skip") { track("migration_skipped"); if (S.onboard || S.firstRun) finishOnboarding(); else { S.view = nextView(); paint(); } }
+      else {
+        track("migration_started");
+        if (S.onboard || S.firstRun) finishOnboarding(); else close();
+        if (a === "restore-transfer" && window.haimuniaTransfer) window.haimuniaTransfer.open("take");
+        if (a === "restore-file" && typeof triggerImport === "function") triggerImport(); // eslint-disable-line no-undef
+      }
     }
-    else if (a === "passkey-register") { doPasskeyRegister(afterCodeScreen); }
-    else if (a === "passkey-skip") { afterCodeScreen(); }
-    else if (a === "passkey-register-status") { doPasskeyRegister(function () { paint(); }); }
+    else if (a === "passkey-register-status") { registerFromStatus(); }
     // Q-38d: the last resort. A new account with the club's join code; the old one is never touched here.
-    else if (a === "new-account") { S.drafts = {}; S.errors = {}; S.view = "choice"; paint(); }
+    else if (a === "new-account") { S.drafts = {}; S.errors = {}; S.view = "join-name"; paint(); }
     else if (a === "go-profile") { if (S.inClub) { S.drafts = {}; S.view = "profile"; paint(); } }
     else if (a === "copy-join-code") {
       var doneJ = function (ok) { S.copied = !!ok; paint(); };
@@ -1062,21 +1357,23 @@
     }
     else if (a === "install-skip") {
       if (signedIn() && S.inClub === false) joinWithToken(joinToken);
-      else { S.view = signedIn() ? nextView() : "signup"; paint(); }
+      else { S.view = signedIn() ? nextView() : "join-name"; paint(); }
     }
     else if (a === "go-delete") { if (signedIn()) { S.view = "delete"; paint(); } }
     else if (a === "go-status") { S.view = nextView(); paint(); }
     else if (a === "delete-account") { doDeleteAccount(); }
-    else if (a === "offline") { setChoice("offline"); close(); }
+    // Q-70: on the first run, going on without the club still gets screen 4 (an empty log only).
+    else if (a === "offline") { setChoice("offline"); if (S.firstRun) goMigrate(); else close(); }
     else if (a === "close") { close(); }
     else if (a === "copy-code") {
       var done = function (ok) { S.copied = !!ok; paint(); };
-      try { navigator.clipboard.writeText(S.code).then(function () { done(true); }, function () { done(false); }); } catch (err) { done(false); }
+      try { navigator.clipboard.writeText(cardText(currentUsername(), S.code)).then(function () { markRecoverySaved(); done(true); }, function () { done(false); }); } catch (err) { done(false); }
     }
     else if (a === "retry-code") { issueCode(); }
     else if (a === "after-code") {
       // Q-38c: right after the recovery code, one button for Face ID (once per session; the password stays).
-      if (passkeyReady() && !S.passkeyOffered) { S.passkeyOffered = true; S.code = ""; S.saved = false; S.view = "passkey"; paint(); }
+      markRecoverySaved();
+      if (canRegister() && !S.passkeyOffered) { S.passkeyOffered = true; S.saved = false; goSecure("code"); }
       else afterCodeScreen();
     }
     else if (a === "join-now") { joinWithToken(joinToken); }
@@ -1088,10 +1385,10 @@
     e.preventDefault();
     if (S.busy) return;
     var k = f.getAttribute("data-connect-form");
-    if (k === "signup") doSignup(f);
+    if (k === "join-name") doJoinName(f);
+    else if (k === "recover-card") doRecoverCard(f);
     else if (k === "login") doLogin(f);
     else if (k === "join") doJoinForm(f);
-    else if (k === "code-first") doCodeFirst(f);
     else if (k === "recover") doRecover(f);
     else if (k === "profile") doProfile(f);
   }
@@ -1105,6 +1402,7 @@
 
   function wire() {
     takeTokenFromAddress();
+    cookieToken = readInviteCookie();
     document.addEventListener("click", onClick);
     document.addEventListener("submit", onSubmit);
     document.addEventListener("change", onChange);
@@ -1115,26 +1413,62 @@
   function opensInstall() { return !!(joinToken && enabled() && isCode(joinToken) && !installed()); }
 
   // First-run: the member has just told us their name (or skipped). Ask once.
+  // Q-70: app.js calls this on a fresh device instead of the welcome sheet; the code from a link or the cookie
+  // goes straight to the name.
   async function openFirstRun() {
-    if (!enabled()) return;
+    if (!enabled()) return false;
     var existing = null;
     try { existing = await dbGetSetting(CHOICE_KEY); } catch (e) {}
-    if (existing) return;
-    open("choice", true);
+    if (existing || isOpen()) return false;
+    if (!joinToken && cookieToken) joinToken = cookieToken;
+    open(joinToken ? "join-name" : "start", true);
+    return true;
+  }
+  // First launch of the installed app: did the code Safari left arrive? One anonymous report, once per device.
+  async function probeHandoff(found) {
+    if (!installed()) return;
+    try { if (await dbGetSetting(HANDOFF_PROBED_KEY)) return; await dbSetSetting(HANDOFF_PROBED_KEY, true); } catch (e) { return; }
+    track("standalone_first_launch");
+    track(found ? "invite_handoff_success" : "invite_handoff_failed");
+    var v = iosVersion(String((navigator && navigator.userAgent) || ""));
+    try {
+      if (window.HaimuniaErrors && typeof window.HaimuniaErrors.reportProbe === "function") {
+        window.HaimuniaErrors.reportProbe("HandoffProbe", "add", "c" + (found ? 1 : 0) + " ios" + (v ? v.toFixed(2) : "-") + " " + browserKind());
+      }
+    } catch (e) {}
+  }
+  // An account made here whose Face ID or card step was interrupted: back to it.
+  function resumeOnboarding() {
+    if (!signedIn() || !S.onboard) return false;
+    if (S.onboard === "secure") { S.firstRun = true; open("secure", true); readRecoveryCode().then(function (c) { S.code = c; goSecure("onboard"); }); return true; }
+    if (typeof hasAnyMemberData === "function" && hasAnyMemberData()) { setOnboard(null); return false; } // eslint-disable-line no-undef
+    open("restore-offer", true); return true;
   }
   async function init() {
     wire();
     var c = null;
     try { c = await dbGetSetting(CHOICE_KEY); } catch (e) {}
     S.choice = c || null;
+    var ob = null, saved = true, has = false;
+    try { ob = (await dbGetSetting(ONBOARD_KEY)) || null; } catch (e) { ob = null; }
+    // An account from before 3.23.0 went through the code screen ("שמרתי את הקוד"): saved unless told otherwise.
+    try { saved = (await dbGetSetting(RECOVERY_SAVED_KEY)) !== false; } catch (e) { saved = true; }
+    try { has = !!(await readRecoveryCode()); } catch (e) { has = false; }
+    // A first run already under way (the sheet opened from app.js while these were read) keeps what it set.
+    if (!S.touched) { S.onboard = ob; S.recoverySaved = saved; S.hasCode = has; }
     // Q-37: a short link opened in a browser tab, not the installed app: the code in large type and how to
     // install. On an iPhone the home-screen app has its own storage, so the link itself cannot reach it.
-    if (opensInstall()) { S.copied = false; open("install", false); return; }
-    // A link opened by a member who has not chosen yet: the link already says "join", so straight to the
-    // account (the choice screen would only ask it again).
-    if (joinToken && enabled() && !c) { open("signup", false); return; }
+    // Q-70: the code is also left in a cookie, for the installed app's first launch.
+    if (opensInstall()) { setInviteCookie(joinToken); track("invite_opened"); S.copied = false; open("install", false); return; }
+    if (!c && enabled()) {
+      if (!joinToken && cookieToken) joinToken = cookieToken;
+      probeHandoff(!!joinToken);
+    }
+    // A link opened by a member who has not chosen yet: the link already says "join", so straight to the name.
+    if (joinToken && enabled() && !c) { if (!isOpen()) open("join-name", true); return; }
     if (c === "connected" && enabled()) {
       await refresh();
+      if (resumeOnboarding()) return;
       if (joinToken && S.inClub === false) open("join", false);
     }
   }
@@ -1173,6 +1507,8 @@
   window.haimuniaInstall = { kind: browserKind, stepsHtml: function () { return stepsHtml(onIOS()); }, canPrompt: canPromptInstall };
   window.haimuniaConnect = {
     init: init, open: open, close: close, openFirstRun: openFirstRun, forget: forget,
+    needsRecoverySave: needsRecoverySave,
+    openRecoveryCard: function () { if (!signedIn()) return; readRecoveryCode().then(function (c) { S.code = c; S.copied = false; open("code-view", false); }); },
     isOpen: isOpen, enabled: enabled, parseToken: parseToken, isCode: isCode, opensInstall: opensInstall, joinWith: joinWith,
     getClient: getClient,
     onChange: function (f) { listeners.push(f); },

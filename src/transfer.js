@@ -223,7 +223,7 @@
     var ok = false;
     try { ok = await importBackupData(T.payload, { prefs: T.payload.prefs }); } catch (e) { ok = false; }
     T.busy = false;
-    if (ok) { T.payload = null; T.view = "done"; T.message = "הלוג עבר לטלפון הזה."; }
+    if (ok) { T.payload = null; T.view = "done"; T.message = "הלוג עבר לטלפון הזה."; try { if (window.HaimuniaUsage) window.HaimuniaUsage.count("migration_completed"); } catch (e) { /* never in the way */ } }
     else { T.view = "keep"; }
     paint();
   }

@@ -67,63 +67,53 @@ async function tap(selector, opts) {
 
 await page.goto(target.url, { waitUntil: "domcontentloaded" });
 await page.waitForSelector("#app", { state: "visible", timeout: 15000 });
-await page.waitForFunction(
-  () => document.getElementById("welcomeOverlay")?.classList.contains("open"),
-  { timeout: 8000 },
-);
+// Q-70: the first surface is the three choices (join, an account, without the club); the name is asked on the
+// join screen, the box-start date in Settings. Scenarios run offline: "המשך בלי מועדון", then screen 4's "אין לי".
+await page.waitForSelector("#connectOverlay.open [data-connect='go-join-name']", { timeout: 8000 });
 
-// ---- S1: one surface, one field ---------------------------------------
+// ---- S1: one surface, nothing to type ----------------------------------
 const s1 = await page.evaluate(() => {
-  const skip = document.getElementById("welcomeSkipBtn");
+  const off = document.querySelector("#connectBody [data-connect='offline']");
   return {
-    primary: document.getElementById("welcomeSaveLabel").textContent.trim(),
-    skip: skip.textContent.trim(),
-    skipHeight: skip.getBoundingClientRect().height,
-    dateFieldShown: document.getElementById("welcomeBoxStartInput").offsetParent !== null,
+    primary: [...document.querySelectorAll("#connectBody button.save-btn")].map((b) => b.textContent.trim()).join("|"),
+    skip: off.textContent.trim(),
+    skipHeight: off.getBoundingClientRect().height,
+    typed: document.querySelectorAll("#connectBody input").length,
   };
 });
-check("S1: the welcome sheet is the only thing on screen", (await openOverlays(page)).join() === "welcomeOverlay");
+check("S1: the three choices are the only thing on screen", (await openOverlays(page)).join() === "connectOverlay");
 check("S1: nothing is behind it either", (await installShown(page)) === false);
-check("S1: it asks for a name and nothing else", s1.dateFieldShown === false,
-  "the box-start date on this sheet is what earned two badges for typing a date");
-check("S1: its primary is no longer בואו נתחיל", s1.primary === "יאללה, נתחיל", s1.primary);
-check("S1: the way out is a real 44px target", s1.skip === "דילוג" && s1.skipHeight >= 44,
+check("S1: nothing to type yet", s1.typed === 0, String(s1.typed));
+check("S1: one primary, and it is not בואו נתחיל", s1.primary === "הצטרפות למועדון", s1.primary);
+check("S1: the way out is a real 44px target", s1.skip === "המשך בלי מועדון" && s1.skipHeight >= 44,
   `${s1.skip} @ ${Math.round(s1.skipHeight)}px`);
 
-await page.fill("#welcomeNameInput", "רונית");
-await tap("[data-action='save-user-name']");
-await page.waitForFunction(
-  () => !document.getElementById("welcomeOverlay")?.classList.contains("open"),
-  { timeout: 10000 },
-);
-await page.waitForTimeout(400);
+await tap("[data-connect='offline']");
+await page.waitForSelector("#connectOverlay.open [data-connect='restore-skip']", { timeout: 5000 });
 
 // ---- S2: the explainer is offered, not imposed -------------------------
-// The one thing that opens is the connect-or-stay-offline choice (3.2.0). The explainer is still not a gate.
-check("S2: after the welcome sheet only the connect choice opens", (await openOverlays(page)).join(",") === "connectOverlay",
+// Q-70: on an empty phone, screen 4 ("יש לך אימונים קודמים?") is the one thing after the choice. The explainer is
+// still not a gate.
+check("S2: after the choice only screen 4 opens", (await openOverlays(page)).join(",") === "connectOverlay",
   (await openOverlays(page)).join(", "));
-await tap("[data-connect='offline']");
+await tap("[data-connect='restore-skip']");
 await page.waitForTimeout(300);
-check("S2: after staying offline nothing is open", (await openOverlays(page)).length === 0,
+check("S2: after 'אין לי' nothing is open", (await openOverlays(page)).length === 0,
   (await openOverlays(page)).join(", "));
+// The tour card left רישום (the explainer lives in Settings, §1.5 below); the first action on the logging screen is
+// the exercise picker.
 const s2 = await page.evaluate(() => {
-  const tour = document.querySelector("#content [data-action='open-onboarding']");
   const picker = document.querySelector("[data-action='open-picker']");
-  if (!tour || !picker) return null;
-  const t = tour.getBoundingClientRect(), p = picker.getBoundingClientRect();
-  return { text: tour.innerText.replace(/\s+/g, " ").trim(), top: t.top, height: t.height, pickerTop: p.top };
+  return { tour: !!document.querySelector("#content [data-action='open-onboarding']"), pickerTop: picker ? picker.getBoundingClientRect().top : -1 };
 });
-check("S2: the logging screen offers the tour", !!s2, s2 ? s2.text : "no tour card");
-check("S2: the tour card is above the fold on a 390x844 screen", !!s2 && s2.top + s2.height <= 844,
-  s2 ? `${Math.round(s2.top)}–${Math.round(s2.top + s2.height)}px` : "");
-check("S2: it does NOT push the exercise picker down", !!s2 && s2.top > s2.pickerTop,
-  s2 ? `picker@${Math.round(s2.pickerTop)} tour@${Math.round(s2.top)}` : "");
-check("S2: it is a real 64px target", !!s2 && s2.height >= 64, s2 ? `${Math.round(s2.height)}px` : "");
+check("S2: no tour card stands before the work", s2.tour === false);
+check("S2: בחירת תרגיל is on the first screen", s2.pickerTop >= 0 && s2.pickerTop < 844, `picker@${Math.round(s2.pickerTop)}`);
 check("S6: the install dock is not on the first screen", (await installShown(page)) === false,
   "it used to be the largest block on an empty first-run screen");
 
 // ---- S3: the explainer's own copy --------------------------------------
-await page.click("#content [data-action='open-onboarding']");
+await openSettings(page);
+await page.click("#settingsBody [data-action='open-onboarding']");
 await page.waitForFunction(() => document.getElementById("onboardingOverlay").classList.contains("open"), { timeout: 5000 });
 const s3 = await page.evaluate(() => ({
   primary: document.querySelector("#onboardingOverlay [data-action='close-onboarding'].save-btn").textContent.trim(),
@@ -133,7 +123,7 @@ const s3 = await page.evaluate(() => ({
 }));
 // Also what makes the tour card's own "חמשת המסכים" true rather than
 // hopeful: the card promises a count, so the count is asserted.
-check("S3: one row per screen — the four this edition has", s3.rows === 4, String(s3.rows));
+check("S3: one row per screen — the four this edition has, and מועדון (Q-62)", s3.rows === 5, String(s3.rows));
 check("S3: its primary no longer duplicates S1's", s3.primary === "הבנתי, קדימה" && s3.primary !== s1.primary,
   `${s1.primary} then ${s3.primary}`);
 check("S3: it says it can be reopened, which is what makes skipping it free", !!s3.note, s3.note || "missing");
@@ -141,8 +131,6 @@ check("S3: still one surface at a time", s3.alone === 1);
 await page.click("[data-action='close-onboarding']");
 await page.waitForFunction(() => !document.getElementById("onboardingOverlay").classList.contains("open"), { timeout: 5000 });
 await page.waitForTimeout(300);
-check("S2: the tour card retires once the tour has been taken",
-  await page.evaluate(() => !document.querySelector("#content [data-action='open-onboarding']")));
 
 // ---- the actual job: log a set ----------------------------------------
 await tap("[data-action='open-picker']");
@@ -182,13 +170,13 @@ const settings = await page.evaluate(() => {
   const body = document.getElementById("settingsBody");
   const actions = [...body.querySelectorAll("[data-action]")].map((e) => e.dataset.action);
   return {
-    card: body.innerText.includes("עזרה והתאמה"),
+    card: [...body.querySelectorAll(".settings-block-title")].some((t) => t.textContent.trim() === "עזרה"),
     tour: actions.includes("open-onboarding"),
     install: actions.includes("show-install-hint"),
     boxStart: actions.includes("edit-box-start-date"),
   };
 });
-check("§1.5: the עזרה והתאמה card exists", settings.card);
+check("§1.5: the עזרה card exists", settings.card);
 check("§1.5: the explainer has a permanent home", settings.tour,
   "its defect was showing once, as a gate, with no way back");
 check("§1.5: so does the install prompt", settings.install);
@@ -208,7 +196,7 @@ await page.waitForTimeout(300);
 // kid needed him — and it is asserted rather than reported because a number
 // nobody checks is a number that creeps back.
 // 3.2.0: 5. The connect-or-stay-offline choice after the welcome sheet is one tap ("להישאר בלי חיבור").
-check("cold open to a saved first set costs 5 taps (4 + the connect choice)", tapsToFirstSet === 5, `${tapsToFirstSet} taps`);
+check("cold open to a saved first set costs 5 taps (the choice, 'אין לי', picker, movement, save)", tapsToFirstSet === 5, `${tapsToFirstSet} taps`);
 
 check("no console errors across the whole first run", errors.length === 0, errors.join(" | "));
 

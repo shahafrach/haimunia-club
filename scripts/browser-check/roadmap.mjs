@@ -13,7 +13,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { resolveTarget } from "./lib/target.mjs";
-import { switchTab, selectMovement, dismissCelebrationIfOpen, consoleErrorCollector } from "./lib/actions.mjs";
+import { switchTab, selectMovement, dismissCelebrationIfOpen, consoleErrorCollector, dismissWelcomeModal, openSettings } from "./lib/actions.mjs";
 import { installMockCloud } from "./lib/mockCloud.mjs";
 
 // Screenshots are a debugging aid, not an artifact this repo commits — the
@@ -58,37 +58,29 @@ await page.waitForSelector("#app", { state: "visible" });
 // flips: after the welcome sheet, nothing opens on its own, and the tour is
 // reachable by choice - which is a stronger guarantee than the old one,
 // because "it opens by itself" was never something a member wanted.
-await page.fill("#welcomeNameInput", "בודק סבב");
-await page.click("[data-action='save-user-name']");
-await page.waitForTimeout(400);
-// 3.2.0: the connect-or-stay-offline choice is the only thing that opens; the member answers it.
-await page.click("#connectOverlay.open [data-connect='offline']");
+// Q-70: the first run is the three choices; this offline check answers "המשך בלי מועדון" and "אין לי"
+// (lib/actions.mjs dismissWelcomeModal), and the explainer lives in Settings.
+const firstPrimary = await page.evaluate(() => document.querySelector("#connectOverlay.open #connectBody button.save-btn")?.textContent.trim() || "");
+await dismissWelcomeModal(page, "בודק סבב");
 await page.waitForTimeout(300);
 const overlaysAfterWelcome = await page.evaluate(() =>
   [...document.querySelectorAll(".modal-overlay.open")].map((el) => el.id));
-check("nothing at all opens after the welcome sheet — the explainer is no longer a gate",
+check("nothing at all opens after the first run — the explainer is no longer a gate",
   overlaysAfterWelcome.length === 0, overlaysAfterWelcome.join(", "));
-
-const tourCard = await page.evaluate(() => {
-  const el = document.querySelector("#content [data-action='open-onboarding']");
-  return el ? el.innerText.replace(/\s+/g, " ").trim() : null;
-});
-check("the logging screen offers the tour instead", !!tourCard, tourCard || "no tour card on screen");
-
-await page.click("#content [data-action='open-onboarding']");
+await openSettings(page);
+await page.click("#settingsBody [data-action='open-onboarding']");
 await page.waitForFunction(() => document.getElementById("onboardingOverlay").classList.contains("open"), { timeout: 5000 });
-check("tapping the tour card opens the explainer", true);
+check("the explainer opens from Settings", true);
 // The label pass that goes with the sequence: no two consecutive primary
 // buttons in the first run may carry the same string, which is why tapping
 // through them used to feel like a screen that had not advanced.
 const labels = await page.evaluate(() => ({
-  welcome: document.getElementById("welcomeSaveLabel").textContent.trim(),
   explainer: document.querySelector("#onboardingOverlay [data-action='close-onboarding'].save-btn").textContent.trim(),
   reopenNote: document.getElementById("onboardingReopenNote")?.textContent.trim() || null,
 }));
-check("the welcome and explainer primaries no longer carry the same label",
-  labels.welcome !== labels.explainer && labels.welcome !== "בואו נתחיל" && labels.explainer !== "בואו נתחיל",
-  `${labels.welcome} / ${labels.explainer}`);
+check("the first-run and explainer primaries do not carry the same label",
+  firstPrimary === "הצטרפות למועדון" && labels.explainer !== firstPrimary && labels.explainer !== "בואו נתחיל",
+  `${firstPrimary} / ${labels.explainer}`);
 check("the explainer says it can be reopened, so skipping it costs nothing",
   !!labels.reopenNote, labels.reopenNote || "missing");
 await page.screenshot({ path: `${outDir}/roadmap-01-onboarding.png` });

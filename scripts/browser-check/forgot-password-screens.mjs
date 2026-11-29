@@ -118,20 +118,21 @@ for (const scale of [1, 2]) {
   check(`[${tag}] C. the new-account sentence is large (>= 16px)`, note >= 16, `${note}px`);
   if (scale === 1) await page.screenshot({ path: "/tmp/claude-0/-home-user/2bd321ec-b56f-56fc-bbf9-9cf5d21706bb/scratchpad/forgot-C-1.png", fullPage: true }).catch(() => {});
 
-  // D
-  await page.evaluate(() => { window.haimuniaConnect.close(); window.haimuniaConnect.open("passkey"); });
-  await page.waitForSelector("[data-connect='passkey-register']");
-  await screen(page, tag, "D. Face ID offer");
+  // D (Q-70): back in with the recovery card alone: the username and the code, no password to type.
+  await page.evaluate(() => { window.haimuniaConnect.close(); window.haimuniaConnect.open("recover-card"); });
+  await page.waitForSelector("#connectBody [data-connect-form='recover-card']");
+  const cardNames = await page.evaluate(() => [...document.querySelectorAll("#connectBody form input")].map((i) => i.name).join());
+  check(`[${tag}] D. the card sign-in asks the username and the code only`, cardNames === "username,recoveryCode", cardNames);
+  await screen(page, tag, "D. card sign-in");
 
-  // E (Q-38g): sign-up's visible rules and the show-password button.
-  await page.evaluate(() => { window.haimuniaConnect.close(); window.haimuniaConnect.open("signup"); });
+  // E (Q-38g): the forgot form's password rule is visible text, and the password can be shown.
+  await page.evaluate(() => { window.haimuniaConnect.close(); window.haimuniaConnect.open("forgot"); });
   await page.waitForSelector("#connect-password-hint");
-  const hints = await page.evaluate(() => ({ u: document.getElementById("connect-username-hint").textContent, p: document.getElementById("connect-password-hint").textContent,
+  const hints = await page.evaluate(() => ({ p: document.getElementById("connect-password-hint").textContent,
     font: parseFloat(getComputedStyle(document.getElementById("connect-password-hint")).fontSize) }));
-  check(`[${tag}] E. sign-up: the rules are visible text (>= 14px)`, /בלי עברית/.test(hints.u) && hints.p === "לפחות 10 תווים" && hints.font >= 14, JSON.stringify(hints));
+  check(`[${tag}] E. the password rule is visible text (>= 14px)`, hints.p === "לפחות 10 תווים" && hints.font >= 14, JSON.stringify(hints));
   await page.click("[data-connect='toggle-pw'][data-for='connect-password']");
   check(`[${tag}] E. the show-password button shows it`, (await page.getAttribute("#connect-password", "type")) === "text");
-  await screen(page, tag, "E. sign-up");
   // F (Q-38g): the recovery code seen again (here with none kept on the device).
   await page.evaluate(() => { window.haimuniaConnect.close(); window.haimuniaConnect.open("code-view"); });
   await page.waitForSelector("[data-connect='retry-code']");

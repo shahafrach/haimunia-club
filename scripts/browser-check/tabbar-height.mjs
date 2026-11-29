@@ -76,6 +76,8 @@ for (const rootPx of [17, 23]) {
   const low = Object.entries(seen).filter(([, v]) => v.labelsBottom > v.vh - SAFE_BOTTOM).map(([k, v]) => `${k}:${v.labelsBottom}`);
   check(`[root ${rootPx}px] the labels sit above the home indicator`, low.length === 0, low.join(" "));
   check(`[root ${rootPx}px] no console errors, nothing left the origin`, errors.length === 0 && page.__foreignRequests.length === 0, errors.concat(page.__foreignRequests).join(" | "));
+  const lp = page.__errorReports.filter((r) => r.p_name === "LayoutProbe");
+  check(`[root ${rootPx}px] the layout probe sees nothing wrong`, lp.length === 0, lp.map((r) => r.p_message).join(" | "));
   await context.close();
 }
 await browser.close();

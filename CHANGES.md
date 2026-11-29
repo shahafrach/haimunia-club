@@ -1,3 +1,25 @@
+# 3.23.0 — new first run: the name, Face ID, train — 2026-11-29
+
+- Q-70 phase 2. Joining the club is one typed field, the name. Link page (Safari): the gym, the install steps, the
+  code, a way to just log without installing, and the code left in a cookie (plain 8 characters, 7 days,
+  SameSite=Lax, Secure; cleared on joining). First launch: three choices (הצטרפות למועדון, כבר יש לי חשבון, המשך
+  בלי מועדון); with the cookie's code it goes straight to 'איך קוראים לך?'. Without it, 'הדבקת קוד המועדון' reads
+  the clipboard inside the tap (a transfer code is not taken), or the code is typed.
+- 'הצטרפות' makes the account (a generated username haimunia_xxxxxx and a random 28-character password nobody
+  sees), joins the club, saves the name (the club's and the app's) and fetches a Face ID challenge. 'אישור עם Face
+  ID' then calls navigator.credentials.create inside the tap. The phone's passkey sheet shows the member's name,
+  not the synthetic address. No Face ID or a cancel: the recovery card (username + code) at once, with a retry.
+  Until Face ID or the card, a relaunch returns there; a retry never makes a second account.
+- Screen 4 'יש לך אימונים קודמים?' (העברת אימונים / שחזור מקובץ גיבוי / אין לי), then רישום. The recovery card comes
+  back on רישום every session until it is shared, saved or copied. Getting back in: Face ID, or 'יש לי כרטיס שחזור'
+  (username + code; a random new password, then Face ID, then the new card). Password sign-in stays.
+- Removed from the first run: the welcome sheet, the import sheet, the English username, the password twice, the
+  recovery-code gate. Without connected mode (no cloud config) the earlier first run stays.
+- Fixed: turning Face ID on from the status screen (and after a password reset) awaited the challenge before
+  credentials.create, so an iPhone dropped the tap. It now uses the same split as the sign-in.
+- Measured: a HandoffProbe report on the first installed launch (code arrived c1/c0, iOS version), and 14 anonymous
+  first-run counts (invite_opened ... first_workout_logged; server: haimunia-app-demo 202611290001).
+
 # 3.22.1 — the רישום tab bar raised over an empty band, fixed and measured — 2026-11-29
 
 - Q-69: on an installed iPhone the layout viewport itself could stay shorter than the screen after the keyboard
