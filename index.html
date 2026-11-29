@@ -1338,7 +1338,8 @@
      the comment above is protecting. Only min-height - font-size, the
      underline and the padding are untouched, so the link looks exactly as
      it did and only its transparent hit area grows. */
-  .link-btn--tap{ min-height:44px; }
+  /* Q-74: 44 px each way (a short word like "חזרה" or "אין לי" was 39-42 px wide). */
+  .link-btn--tap{ min-height:44px; min-width:44px; display:inline-flex; align-items:center; justify-content:center; }
   /* UX audit, defect 3 - THE SETTINGS ROWS ARE CONTROLS, NOT LINKS.
      app.js's renderThemeRow()/renderTextScaleRow() emit each option as an
      11px underlined .link-btn and mark only the SELECTED one with an
@@ -1474,7 +1475,7 @@
     #navMenuSheet > .modal-head, #settingsSheet > .modal-head, #achievementsOverlay .modal-head{ padding-top:calc(max(env(safe-area-inset-top,0px), 28px) + 16px); }
   }
   .modal-title{ color:var(--chalk); font-weight:800; font-size:var(--fs-3); }
-  .search-box{ display:flex; align-items:center; margin:0 16px 12px; background:var(--surface2); border:1px solid var(--border); border-radius:var(--radius-md); padding:8px 12px; gap:var(--space-2); }
+  .search-box{ display:flex; align-items:center; margin:0 16px 12px; background:var(--surface2); border:1px solid var(--border); border-radius:var(--radius-md); padding:0 12px; gap:var(--space-2); }
   /* The input itself is intentionally borderless/transparent (it sits
      inside .search-box's own decorated pill), but that meant outline:none
      on the input left a keyboard user with no visible focus state at all -
@@ -1485,7 +1486,8 @@
   /* Q-63: min-width:0 - an input's intrinsic width (about 20 characters) pushed the box past the sheet at large
      text, and the sheet scrolled sideways to show it (exercise and WOD pickers, 360px at 200%). */
   .search-box{ min-width:0; }
-  .search-box input{ background:transparent; border:none; color:var(--chalk); flex:1 1 auto; min-width:0; width:100%; outline:none; }
+  /* Q-74: the field itself is the 44 px target (it was 21 px inside an 8 px-padded box). */
+  .search-box input{ background:transparent; border:none; color:var(--chalk); flex:1 1 auto; min-width:0; width:100%; outline:none; min-height:44px; }
   /* Q-52: the shared install steps inside the iOS banner wrap at large text instead of running out. */
   #iosInstallHow .join-step, .install-card .join-step{ min-width:0; }
   #iosInstallHow .join-step > span:last-child, .install-card .join-step > span:last-child{ min-width:0; overflow-wrap:anywhere; }
@@ -1797,7 +1799,7 @@
   .wod-desc{ color:var(--steel); font-size:var(--fs-1); margin-top:2px; }
   /* Q-53: field borders at 3:1 against their surface (WCAG 1.4.11), placeholders at 4.5:1. */
   ::placeholder{ color:var(--steel); opacity:1; }
-  .text-input{ width:100%; background:var(--surface2); border:1px solid var(--color-input-border); border-radius:var(--radius-md); padding:10px 12px; color:var(--chalk); font-size:var(--fs-3); }
+  .text-input{ min-height:44px; width:100%; background:var(--surface2); border:1px solid var(--color-input-border); border-radius:var(--radius-md); padding:10px 12px; color:var(--chalk); font-size:var(--fs-3); }
   /* Live bug hunt (2026-09-11): the ≥1200px staff-tier rule widens #app to
      ~940px for genuinely tabular admin work (roster, moderation queue,
      analytics) - see that rule's own comment further down. The person-

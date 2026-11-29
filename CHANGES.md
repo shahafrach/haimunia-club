@@ -1,3 +1,11 @@
+# 3.23.1 — every control at least 44 px, spoken names that match — 2026-11-29
+
+- Q-74, found by the lab (haimunia-app-demo, Q-71): 'אין לי', 'חזרה' and the transfer screen's 'ביטול' (every
+  link-styled button) were 39-42 px wide: now at least 44x44. Text fields (the transfer code among them) are at
+  least 44 px high, and the התקדמות search field is its own 44 px target (it was 21 px inside its box).
+- WCAG 2.5.3, label in name: the התקדמות card's spoken name now starts with what it shows (the name and the streak
+  line) before 'פתיחת המדליות'; 'עוד סט זהה · …' is named by its visible words.
+
 # 3.23.0 — new first run: the name, Face ID, train — 2026-11-29
 
 - Q-70 phase 2. Joining the club is one typed field, the name. Link page (Safari): the gym, the install steps, the
