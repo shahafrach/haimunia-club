@@ -1,3 +1,15 @@
+# 3.22.1 — the רישום tab bar raised over an empty band, fixed and measured — 2026-11-29
+
+- Q-69: on an installed iPhone the layout viewport itself could stay shorter than the screen after the keyboard
+  closed or the app came back, so the tab bar sat raised over an empty band of about 100pt. The viewport meta no
+  longer has `interactive-widget=resizes-content`. After a field loses focus, a sheet closes, `pageshow`, and the
+  app coming back to the foreground, `checkViewport` compares `innerHeight` with `screen.height` (portrait, installed
+  app, no field holding the keyboard). Over 40px short: `scrollTo(0, 0)` on the next frame; still short: one forced
+  relayout (`html.vp-relayout`, `height:100%`, on for one frame). Q-52's keyboard handling (`keepFieldInView`) stays.
+- The Q-67 probe stays on and now also reports this case (why `v`), with the gap first: `g<px> sc<screen>
+  ae<focused element> ls<last sheet closed> ev<event><ms since> fx<0 none needed, 1 scrolling fixed it, 2 the
+  relayout did, 3 neither>`, then the Q-67 numbers. Still once per tab a day, off with usage counting.
+
 # 3.22.0 — משפט אישי על אימון ששותף במועדון — 2026-11-28
 
 - Q-68 (#72): when a workout is shared to the club, a short personal line can go with it ("משהו להוסיף?", up to

@@ -5,6 +5,10 @@
 // shifted 90px down and a band over the tab labels - the probe must send exactly one LayoutProbe report per tab,
 // with the numbers that show it. Every request to the usage host is caught here and answered locally: nothing is
 // sent anywhere.
+// Q-69: the fault the Q-67 probe could not see - the layout viewport itself shorter than the screen (screen
+// 393x852, viewport 393x752). checkViewport must find the 100px gap, try to put it back (Chromium cannot shrink a
+// real layout viewport, so here neither try helps: fx3), take the relayout class off again, and report it once per
+// tab with the gap first.
 import { chromium } from "playwright";
 import { resolveLocalOnlyTarget } from "./lib/target.mjs";
 import { dismissWelcomeModal } from "./lib/actions.mjs";
@@ -18,8 +22,8 @@ const target = await resolveLocalOnlyTarget();
 console.log(`Target: ${target.url} (local static server, installed-iPhone emulation)`);
 const browser = await chromium.launch();
 
-async function run({ fault, standalone = true }) {
-  const context = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, userAgent: UA, locale: "he-IL" });
+async function run({ fault, standalone = true, height = 852 }) {
+  const context = await browser.newContext({ viewport: { width: 393, height }, screen: { width: 393, height: 852 }, isMobile: true, hasTouch: true, userAgent: UA, locale: "he-IL" });
   const page = await context.newPage();
   const sent = [];
   const foreign = [];
@@ -50,8 +54,9 @@ async function run({ fault, standalone = true }) {
   await page.waitForTimeout(1400);
   await page.evaluate(() => document.querySelector('#bottomTabBar [data-tab="add"]').click()); // back: no second report
   await page.waitForTimeout(1400);
+  const relayoutLeft = await page.evaluate(() => document.documentElement.classList.contains("vp-relayout"));
   await context.close();
-  return { sent, foreign };
+  return { sent, foreign, relayoutLeft };
 }
 
 const healthy = await run({ fault: false });
@@ -64,9 +69,16 @@ check("the report is a LayoutProbe 'error' from app.js, within the server's limi
   r.p_kind === "error" && r.p_name === "LayoutProbe" && r.p_file === "app.js" && /^[0-9a-f]{8}$/.test(r.p_fp || "") && (r.p_message || "").length <= 200 && /^[\x20-\x7E]*$/.test(r.p_message || ""), JSON.stringify(r));
 check("it carries the numbers: the 90px shift, the safe areas, what covers the labels, and why",
   / ap90\//.test(r.p_message) && / sa59\/34 /.test(r.p_message) && / hitbottomNavWrap /.test(r.p_message) && / whyhc$/.test(r.p_message), r.p_message);
+const short = await run({ fault: false, height: 752 });
+const shortScreens = short.sent.map((s) => s.p_screen).sort().join(",");
+check("Q-69: installed, viewport 100px shorter than the screen: one report per tab", shortScreens === "add,history", shortScreens);
+const q = short.sent[0] || {};
+check("Q-69: the report leads with the gap, the screen, the event and the outcome, and says why v",
+  /^g100 sc393x852 ae\S+ ls\S+ ev\S+ fx3 v393x752 /.test(q.p_message || "") && / why\S*v$/.test(q.p_message || "") && q.p_message.length <= 200, q.p_message);
+check("Q-69: the forced relayout leaves no class behind", short.relayoutLeft === false);
 const browserTab = await run({ fault: true, standalone: false });
 check("in a browser tab (not installed) the probe does not run", browserTab.sent.length === 0, String(browserTab.sent.length));
-check("nothing else left the origin unanswered", [healthy, broken, browserTab].every((x) => x.foreign.every((u) => /supabase\.co/.test(u))), [healthy, broken, browserTab].flatMap((x) => x.foreign).join(" "));
+check("nothing else left the origin unanswered", [healthy, broken, short, browserTab].every((x) => x.foreign.every((u) => /supabase\.co/.test(u))), [healthy, broken, short, browserTab].flatMap((x) => x.foreign).join(" "));
 await browser.close();
 await target.close();
 if (failed) { console.log("\nFAILED"); process.exit(1); }

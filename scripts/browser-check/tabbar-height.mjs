@@ -33,6 +33,15 @@ for (const rootPx of [17, 23]) {
       .replace("</head>", `<style>html{font-size:${rootPx}px !important}</style></head>`);
     await route.fulfill({ response: res, body, headers: { ...res.headers(), "content-type": "text/html; charset=utf-8" } });
   });
+  // app.js reads the safe areas through an inline env() too (the layout probe): rewritten the same way, or the
+  // probe sees 0/0 and reports a header "too low" that is only this emulation.
+  await page.route(/\/app\.js(\?.*)?$/, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.text())
+      .replace(/env\(\s*safe-area-inset-bottom\s*(,\s*0(px)?)?\s*\)/g, `${SAFE_BOTTOM}px`)
+      .replace(/env\(\s*safe-area-inset-top\s*(,\s*0(px)?)?\s*\)/g, `${SAFE_TOP}px`);
+    await route.fulfill({ response: res, body, headers: { ...res.headers(), "content-type": "text/javascript" } });
+  });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "standalone", { get: () => true });
     const mm = window.matchMedia.bind(window);

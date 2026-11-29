@@ -62,13 +62,11 @@
 <!-- Pinch-zoom is deliberately NOT blocked: user-scalable=no fails WCAG 1.4.4
      and modern iOS ignores it anyway. Accidental double-tap zoom is suppressed
      in app.js instead, which leaves intentional zoom working. -->
-<!-- interactive-widget=resizes-content (Chrome 108+, ignored elsewhere) makes
-     the on-screen keyboard actually shrink the layout viewport instead of
-     just the visual one - without it, #bottomNavWrap's position:fixed;bottom:0
-     stays anchored to the pre-keyboard layout and floats up mid-screen, on
-     top of whatever input just opened the keyboard. See Noam's CHANGES.md
-     for the real-device repro this fixed there. -->
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+<!-- Q-69: no interactive-widget=resizes-content. It let the keyboard shrink the layout viewport, and on an
+     installed iPhone the viewport could stay short after the keyboard closed (the tab bar raised over an empty
+     band). app.js checkViewport puts a short viewport back; fields still scroll into view via visualViewport
+     (keepFieldInView). -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>האימוניה</title>
 <meta name="theme-color" content="#152342" />
 <meta name="mobile-web-app-capable" content="yes" />
@@ -1074,6 +1072,8 @@
   .date-cell:disabled{ color:var(--steel); opacity:.45; cursor:default; }
   .is-today{ box-shadow:inset 0 0 0 2px var(--color-accent); }
   .chev-fwd{ display:inline-flex; vertical-align:middle; }
+  /* Q-69: one forced relayout when the installed app's viewport stays short (app.js checkViewport). */
+  html.vp-relayout, html.vp-relayout body{ height:100%; }
   /* Q-62: the one list row (app.js listRowHtml), on the .exercise-row surface: name + second line at the start,
      best result + chevron at the end. A benchmark looks the same in התקדמות and in the catalog. */
   .list-row{ display:flex; align-items:center; gap:var(--space-3); width:100%; text-align:start; }
