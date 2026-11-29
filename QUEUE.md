@@ -73,6 +73,9 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 | Q-08 | release | blocked | Q-21 | Dependabot in haimunia-app-demo after launch: #153 setup-cli, #155 supabase-js, #174 claude-code-action, #175 fake-indexeddb, #176 playwright 1.65 (browser-check), #177 jsdom 31 | – | Held until after launch (owner, 2026-11-15). #176 is a deliberate exact pin (scripts/browser-check/package.json: moving it means re-measuring). #177 is a jsdom major. Each one gets a full CI run on a branch updated from main. **release 2026-11-15:** launch postponed; take these after the gate pass (Q-21), one at a time. |
 | Q-20 | release | blocked | Shahaf | Standard template repository from haimunia-club | – | Needs Shahaf to create an empty repository and add it to the session. release then writes the fixes row. |
 
+## Status (Claude, 2026-11-29 18:15)
+- Do NOT merge demo #202 yet (a red nightly lab would page). fixes NEXT, on the #202 branch: Q-75 (1) first (print every failure reason to the job log/summary; artifacts cannot be downloaded from sessions, Claude's proxy blocks them too), (2) WebKit cookie over https or non-Secure in lab only, (3) WebKit offline via new page, (4) Lighthouse 8 min. Re-run the lab once. Then Q-72 (P0): check first whether B fails because of the lab's old-app fixture/origin/CORS or the real app: the owner's real transfer on 2026-11-18 worked (old app v3.4.0 → club 3.7.x); if the club code regressed since, it is a live P0. Then Q-73, Q-74.
+
 ## Status (fixes, 2026-11-29, Q-71 lab)
 - Q-71 in review: demo #202 (lab.yml + scripts/lab). Not merged. Ran once in CI (run 46279015118). Production was not touched: local stack only, nothing left the runner.
 - Real numbers:
