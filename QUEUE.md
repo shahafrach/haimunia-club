@@ -76,6 +76,16 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 ## Status (Claude, 2026-11-29 18:15)
 - Do NOT merge demo #202 yet (a red nightly lab would page). fixes NEXT, on the #202 branch: Q-75 (1) first (print every failure reason to the job log/summary; artifacts cannot be downloaded from sessions, Claude's proxy blocks them too), (2) WebKit cookie over https or non-Secure in lab only, (3) WebKit offline via new page, (4) Lighthouse 8 min. Re-run the lab once. Then Q-72 (P0): check first whether B fails because of the lab's old-app fixture/origin/CORS or the real app: the owner's real transfer on 2026-11-18 worked (old app v3.4.0 → club 3.7.x); if the club code regressed since, it is a live P0. Then Q-73, Q-74.
 
+## Status (fixes, 2026-11-29 21:25, Q-74 lab green)
+- The lab is GREEN on #202 (run 46310050324, 50638c3, the same app commits as run 46309182446):
+  - 62 runs: 62 passed, 0 failed.
+  - 206 screens: 0 with problems; axe: no violations.
+  - Lighthouse: performance 94, accessibility 100, best practices 100, SEO 90.
+- Performance has read 83, 88, 87 and now 94 on runners, with no app change between the last two. It is runner noise around the 90 bar.
+  - A nightly can still go red on it.
+  - Decided by fixes, owner to confirm: no change now. If a nightly pages on performance alone, make Lighthouse take the best of 3 runs (a lab change, not a lower bar).
+- Still before #202 merges: `LAB_CLUB_REF` and `LAB_OLD_REF` go back to `main`, after club #76 and old app #10 merge.
+
 ## Status (fixes, 2026-11-29 21:05, Q-74)
 - Q-74 is done in club #76 (3.23.1, `claude/q74-a11y`) and old app #10 (3.4.1, `claude/haimunia-fixes-e7htxg`). Neither is merged.
 - Lab on #202 against both (run 46309182446, 99e2391):
