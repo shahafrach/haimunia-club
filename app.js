@@ -220,11 +220,12 @@ function renderNavWho(opts) {
   // renderNavSettingsRow() immediately below this file's own copy of that
   // pattern), so "this card goes somewhere, and here's where" reads the
   // same way here as it does for Settings.
-  // Q-74 (WCAG 2.5.3): the spoken name starts with what the card shows (the name and this line), then says where it goes.
+  // Q-74 (WCAG 2.5.3): no aria-label. The spoken name is what the card shows (the name, this line, "מדליות"), so it
+  // always contains the visible text; the avatar's initial is decoration and is hidden from it.
   const whoSub = noStreak ? "המדליות שלי" : streak > 0 ? `${streak} ${streak === 1 ? "יום" : "ימים"} ברצף` : "הרצף מתחיל באימון הבא";
   return `
-    <button class="who" data-action="open-achievements" aria-label="${esc(`${userName || "אורח/ת"}, ${whoSub} - פתיחת המדליות`)}" style="width:100%; text-align:inherit;">
-      <div class="who-avatar">${esc(initial)}</div>
+    <button class="who" data-action="open-achievements" style="width:100%; text-align:inherit;">
+      <div class="who-avatar" aria-hidden="true">${esc(initial)}</div>
       <div style="flex:1; min-width:0;">
         <div class="who-name">${userName ? bidiText(userName) : "אורח/ת"}</div>
         <!-- Design spec Appendix A.9: the zero-streak branch here used to
@@ -244,9 +245,9 @@ function renderNavWho(opts) {
              "בואו נתחיל" to the two buttons that actually ask for a tap. -->
         <div class="who-sub">${whoSub}</div>
       </div>
-      <div class="flex items-center gap-6" style="flex-shrink:0; color:var(--steel); font-size:var(--fs-1); font-weight:700;" aria-hidden="true">
+      <div class="flex items-center gap-6" style="flex-shrink:0; color:var(--steel); font-size:var(--fs-1); font-weight:700;">
         <span>מדליות</span>
-        <span style="transform:scaleX(-1); display:inline-flex;">${ICONS.chevron}</span>
+        <span style="transform:scaleX(-1); display:inline-flex;" aria-hidden="true">${ICONS.chevron}</span>
       </div>
     </button>`;
 }

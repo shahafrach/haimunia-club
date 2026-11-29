@@ -3,8 +3,9 @@
 - Q-74, found by the lab (haimunia-app-demo, Q-71): 'אין לי', 'חזרה' and the transfer screen's 'ביטול' (every
   link-styled button) were 39-42 px wide: now at least 44x44. Text fields (the transfer code among them) are at
   least 44 px high, and the התקדמות search field is its own 44 px target (it was 21 px inside its box).
-- WCAG 2.5.3, label in name: the התקדמות card's spoken name now starts with what it shows (the name and the streak
-  line) before 'פתיחת המדליות'; 'עוד סט זהה · …' is named by its visible words.
+- WCAG 2.5.3, label in name: the התקדמות card has no aria-label any more; its spoken name is what it shows (the
+  name, the streak line, 'מדליות'), with the avatar's initial hidden as decoration. 'עוד סט זהה · …' is named by its
+  visible words.
 
 # 3.23.0 — new first run: the name, Face ID, train — 2026-11-29
 
