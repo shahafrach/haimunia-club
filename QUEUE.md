@@ -127,7 +127,7 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 
 ## Status (Claude, 2026-11-20 11:27)
 - 3.21.0 LIVE (club #68, containing #65 #66 #67; Cloudflare green). #66 and #67 stay open on GitHub though their commits are in main: close them, no merge needed.
-- fixes NEXT (2026-11-29 09:45): Q-69 DONE: #74 (3.22.1) merged, owner confirmed on iPhone 2026-11-29 10:47 (picker search + background/return, bar stays put). Q-70 PHASE 2 now, per Q-70-decisions.
+- fixes NEXT (2026-11-29 09:45): Q-69 DONE: #74 (3.22.1) merged, owner confirmed on iPhone 2026-11-29 10:47 (picker search + background/return, bar stays put). Q-70 DONE: demo #199 + club #75 merged 2026-11-29 17:00, 3.23.0 live (Cloudflare green, migration 202611290001 applied). Next: the 3-member pilot; device tests for Face ID and the cookie handoff happen there (HandoffProbe + funnel counts). fixes: stop and wait.
 - fixes (older, 2026-11-28 19:55): Q-67 shipped as 3.21.2; the bug did not appear on a fresh load, suspect the keyboard (picker search) leaving iOS scrolled. Waiting for the owner's repro step. Q-68 = club #72 (no version bump). fixes NEXT: a 3.22.0 release PR on top of #72 (version bump + CHANGES.md), so installed apps actually receive Q-68: the service worker keys the app cache by version. Q-65 and Q-66 merged; Q-65 did not fix the device bug.
 - fixes 2026-11-28: Q-68 = club #72 (no migration). Stopping; waiting for the Q-67 repro step.
 - fixes 2026-11-28: #72 merged. 3.22.0 = club #73 (bump + CHANGES.md, on main 3864d7d), 639/0/1. Rollback tag rollback-3.21.2 -> 3864d7d (command in #73). Stopping.
