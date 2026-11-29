@@ -87,7 +87,7 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
   - The nightly would page on this. Decided by fixes, owner to confirm: the 90 bar stays, and the gap is not chased in Q-74. Either a new performance row, or the lab's performance bar is lowered to 85 with a note. The owner picks.
 - What changed since run 46308259863 (53/62):
   - the התקדמות card is named by its visible text (no aria-label; the initial is hidden as decoration);
-  - the lab measures contrast a second time after 1.5 s. The one WebKit-light contrast reading on the link page was gone on the second reading (chalk on surface2, the same pair that passes everywhere else).
+  - the lab measures contrast a second time after 1.5 s, and logs the colours if a failure stays. In this run the WebKit-light link-page contrast reading did not appear at all, not even on the first reading. The button is chalk on surface2, the same pair that passes everywhere else.
 - The lab's summary now names a Lighthouse failure as a reason (50638c3).
 - Before #202 merges: `LAB_CLUB_REF` and `LAB_OLD_REF` in lab.yml go back to `main`, after #76 and #10 merge.
 - Club: npm test 649 pass, 0 fail, 1 skipped. Old app: npm test 416 pass, 0 fail.
