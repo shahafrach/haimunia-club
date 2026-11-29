@@ -82,7 +82,16 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
   - 114 steps: 0 failed, 0 not covered.
   - Every remaining failure is a real Q-74 finding (targets under 44 px, label-content-name-mismatch); the lab's own noise is gone.
   - Lighthouse (CI): performance 83, accessibility 100, best practices 100, SEO 90.
-- WebKit: the job did not start the stack (port 54322 already taken on that runner, not this PR). Re-running it once.
+- WebKit: the first try did not start the stack (port 54322 already taken on that runner, not this PR). Re-ran it once; it ran.
+- Both browsers, final (run 46291619850):
+  - 62 runs: 42 passed, 20 failed.
+  - 228 steps: 0 failed, 8 not covered (Face ID sign-in in WebKit ×4, the offline reopen in WebKit ×4; both are Playwright limits).
+  - 206 screens checked: 39 with problems.
+  - Every one of the 20 failed runs fails only on Q-74 findings:
+    - targets under 44 px: 'אין לי', 'חזרה', the transfer code field and its 'ביטול', the התקדמות search field, the old app's 'לאפליקציה החדשה';
+    - label-content-name-mismatch ×12;
+    - color-contrast ×2 (the link page and the name screen in WebKit light).
+  - The lab itself is clean.
 - Next: Q-74 (the measured list in its row), then Q-73 is closed and Q-72 is closed.
 - #202 is still not merged, per the owner's note on the nightly page.
 
