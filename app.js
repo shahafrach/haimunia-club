@@ -15,7 +15,7 @@ let barWeight = 20;
 // Single source of truth for the app version. After bumping this, run
 // `npm run sync-version` to copy it into SW_VERSION in sw.js — `npm test`
 // fails if the two drift apart.
-const APP_VERSION = "3.22.0";
+const APP_VERSION = "3.22.1";
 
 // A movement typed into the WOD builder that isn't in the built-in list
 // above - persisted (see WODTAGSTORE), same "custom X" pattern as
@@ -8257,16 +8257,71 @@ function scheduleLayoutProbe() {
   const t = tab;
   layoutProbeDone[t] = true;
   setTimeout(() => {
-    try {
-      // Moved on before it settled, or a sheet is open over the page (it would be "over the labels"): next time.
-      if (tab !== t || document.querySelector(".modal-overlay.open")) { layoutProbeDone[t] = false; return; }
-      const r = measureLayout();
-      if (r.why.length && window.HaimuniaErrors && typeof window.HaimuniaErrors.reportLayout === "function") {
-        window.HaimuniaErrors.reportLayout(t, r.line);
-      }
-    } catch (e) { /* a probe never gets in the way */ }
+    // Moved on before it settled, or a sheet is open over the page (it would be "over the labels"): next time.
+    if (tab !== t || document.querySelector(".modal-overlay.open")) { layoutProbeDone[t] = false; return; }
+    checkViewport("render", 0);
   }, 900);
 }
+
+// ---- Q-69: the viewport after the keyboard, a resume or a sheet ----
+// 3.22.0 on the owner's iPhone: the tab bar raised over an empty ~100pt band, and the Q-67 probe stayed quiet - the
+// layout viewport itself was shorter than the screen. So the check also runs after a field loses focus, on every
+// sheet close, on pageshow and when the app comes back to the foreground. When the viewport is short (and no field
+// has the keyboard), it puts it back: scroll to the top; if the gap stays, one forced relayout. Then it reports what
+// it saw and whether that worked (fx: 1 scrolling fixed it, 2 the relayout did, 3 neither), once per tab a day.
+const vpLast = { event: "-", at: 0, sheet: "-" };
+function viewportGap() {
+  if (!isStandalone() || !window.screen) return 0;
+  const w = window.innerWidth, h = window.innerHeight;
+  if (!(h > w)) return 0; // portrait only: in landscape screen.height is the short side
+  const screenH = Math.max(window.screen.height || 0, window.screen.width || 0);
+  return Math.round(screenH - h);
+}
+function keyboardLikelyOpen() {
+  const a = document.activeElement;
+  return !!a && !!a.matches && a.matches("input:not([type=checkbox]):not([type=radio]):not([type=date]):not([type=button]):not([type=submit]), textarea, select, [contenteditable=true]");
+}
+function vpExtra(fx) {
+  const a = document.activeElement;
+  const ae = a && a !== document.body ? (a.id || a.tagName || "el").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 12) : "-";
+  return " g" + viewportGap() + " sc" + Math.round((window.screen && window.screen.width) || 0) + "x" + Math.round((window.screen && window.screen.height) || 0) +
+    " ae" + ae + " ls" + vpLast.sheet + " ev" + vpLast.event + (vpLast.at ? Math.min(99999, Date.now() - vpLast.at) : "-") + " fx" + fx;
+}
+function reportViewport(r, fx) {
+  if (!r.why.length || !window.HaimuniaErrors || typeof window.HaimuniaErrors.reportLayout !== "function") return;
+  // The Q-69 numbers first: the server keeps 200 characters, and these are the ones this report is for.
+  window.HaimuniaErrors.reportLayout(tab, vpExtra(fx).trim() + " " + r.line);
+}
+function checkViewport(reason, delay = 250) {
+  if (!isStandalone()) return;
+  if (reason !== "render") { vpLast.event = reason; vpLast.at = Date.now(); }
+  setTimeout(() => requestAnimationFrame(() => {
+    try {
+      if (keyboardLikelyOpen() || document.querySelector(".modal-overlay.open")) return; // a short viewport is right then
+      const first = measureLayout();
+      if (!(first.gap > 40)) { reportViewport(first, 0); return; }
+      window.scrollTo(0, 0);
+      requestAnimationFrame(() => {
+        try {
+          if (viewportGap() <= 40) { reportViewport(first, 1); return; }
+          const root = document.documentElement;
+          root.classList.add("vp-relayout");
+          void root.offsetHeight; // force the layout with the class on
+          requestAnimationFrame(() => {
+            root.classList.remove("vp-relayout");
+            reportViewport(first, viewportGap() <= 40 ? 2 : 3);
+          });
+        } catch (e) { /* never in the way */ }
+      });
+    } catch (e) { /* a probe never gets in the way */ }
+  }), delay);
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkViewport("vis"); });
+window.addEventListener("pageshow", () => checkViewport("show"));
+document.addEventListener("focusout", (e) => {
+  const t = e.target;
+  if (t && t.matches && t.matches("input, textarea, select")) checkViewport("blur", 400); // the keyboard is closing
+});
 function measureLayout() {
   const n = (v) => (Number.isFinite(v) ? Math.round(v) : "x");
   const box = (el) => { if (!el || !el.getClientRects().length) return "-"; const b = el.getBoundingClientRect(); return n(b.top) + "/" + n(b.bottom); };
@@ -8288,6 +8343,11 @@ function measureLayout() {
     .map((c) => code(c).slice(0, 6) + n(c.getBoundingClientRect().height)).join(",") : "";
   const why = [];
   const vh = window.innerHeight;
+  // Q-69: the layout viewport itself shorter than the screen (the iOS standalone bug after the keyboard closes or
+  // the app resumes): inside it everything measures fine, so t/h/c stay quiet. In portrait an installed app with
+  // viewport-fit=cover fills the screen, so a gap over 40px is the bug.
+  const gap = viewportGap();
+  if (gap > 40) why.push("v");
   const barBox = bar && bar.getClientRects().length ? bar.getBoundingClientRect() : null;
   if (barBox && Math.abs(barBox.bottom - vh) > 2) why.push("t");
   if (header && window.scrollY <= 2 && header.getClientRects().length && header.getBoundingClientRect().top - safeTop > 40) why.push("h");
@@ -8308,7 +8368,7 @@ function measureLayout() {
     " z" + (typeof pageZoom === "function" ? Math.round(pageZoom() * 100) : "x") + " fs" + n(parseFloat(root.fontSize)) + " ts" + (textScalePref === "large" ? "l" : "n") +
     " ap" + box(document.getElementById("app")) + " hd" + box(header) + " nw" + box(wrap) + " tb" + box(bar) +
     " k" + (kids || "-") + " hit" + hit + " why" + (why.join("") || "-");
-  return { why, line };
+  return { why, line, gap };
 }
 
 function isStandalone() {
@@ -9286,8 +9346,17 @@ try {
 // Q-54: while any sheet is open the page behind it is inert: no tap, no focus, nothing read by VoiceOver or
 // TalkBack. Every sheet is a body-level .modal-overlay outside #appShell and #bottomNavWrap, so one observer
 // covers all of them, whichever function opens or closes them.
+let openSheetIds = [];
 function syncBackgroundInert() {
   const anyOpen = !!document.querySelector(".modal-overlay.open");
+  // Q-69: a sheet that just closed is one of the moments the iOS viewport can stay short.
+  const nowOpen = [...document.querySelectorAll(".modal-overlay.open")].map((o) => o.id || "sheet");
+  const closed = openSheetIds.filter((id) => !nowOpen.includes(id));
+  openSheetIds = nowOpen;
+  if (closed.length && !anyOpen && typeof checkViewport === "function") {
+    vpLast.sheet = String(closed[0]).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 14) || "sheet";
+    checkViewport("sheet");
+  }
   for (const id of ["appShell", "bottomNavWrap"]) {
     const el = document.getElementById(id);
     if (!el) continue;

@@ -300,10 +300,105 @@ test("Q-67: a layout report is a LayoutProbe 'error' within the server's limits,
 test("Q-67: the probe runs only on an installed app, and reports only when something is wrong", async () => {
   const src = read("app.js");
   assert.match(src, /function scheduleLayoutProbe\(\) \{\n  if \(!isStandalone\(\) \|\| layoutProbeDone\[tab\]\) return;/);
-  assert.match(src, /if \(r\.why\.length && window\.HaimuniaErrors && typeof window\.HaimuniaErrors\.reportLayout === "function"\)/);
+  assert.match(src, /if \(!r\.why\.length \|\| !window\.HaimuniaErrors \|\| typeof window\.HaimuniaErrors\.reportLayout !== "function"\) return;/);
   assert.match(src, /    scheduleLayoutProbe\(\);\n  \} catch \(err\) \{\n    console\.error\("post-render error:", err\);/, "called after every render");
   const { window, rpc } = await boot();
   window.render();
   await wait(1100);
   assert.equal(rpc("client_error_report").filter((c) => c.body.p_name === "LayoutProbe").length, 0, "a browser tab: no probe");
+});
+
+// ---- Q-69: the viewport shorter than the screen ----------------------------------------------------------
+// An installed iPhone in portrait: screen 393x852. The layout viewport (innerHeight) is set per test; a "fix"
+// option makes window.scrollTo restore it, as the real fix would on a device where scrolling is enough.
+async function bootInstalled({ innerHeight = 752, fix = false } = {}) {
+  const calls = [];
+  const vp = { h: innerHeight, scrolls: 0 };
+  const window = await bootApp({
+    beforeScripts: (w) => {
+      Object.defineProperty(w.navigator, "standalone", { configurable: true, get: () => true });
+      Object.defineProperty(w, "innerWidth", { configurable: true, get: () => 393 });
+      Object.defineProperty(w, "innerHeight", { configurable: true, get: () => vp.h });
+      Object.defineProperty(w, "screen", { configurable: true, get: () => ({ width: 393, height: 852 }) });
+      w.scrollTo = () => { vp.scrolls++; if (fix) vp.h = 852; };
+      w.document.elementFromPoint = () => null; // jsdom has no layout
+      w.fetch = async (url, init) => {
+        calls.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+        return { ok: true, status: 204, json: async () => null };
+      };
+    },
+  });
+  const welcome = window.document.getElementById("welcomeOverlay");
+  if (welcome.classList.contains("open")) {
+    window.document.getElementById("welcomeNameInput").value = "דנה";
+    $(window, "[data-action='save-user-name']").click();
+    await waitFor(() => !welcome.classList.contains("open"));
+  }
+  // The first-run sheets (connect, import) close the way the browser checks close them.
+  if (window.haimuniaConnect) window.haimuniaConnect.close();
+  window.document.querySelectorAll(".modal-overlay.open").forEach((o) => o.classList.remove("open"));
+  window.syncBackgroundInert();
+  if (window.document.activeElement && window.document.activeElement.blur) window.document.activeElement.blur();
+  window.render();
+  const probes = () => calls.filter((c) => c.url.endsWith("/rest/v1/rpc/client_error_report") && c.body.p_name === "LayoutProbe");
+  return { window, vp, probes };
+}
+
+test("Q-69: the viewport meta no longer asks the keyboard to resize the layout; the relayout class exists", () => {
+  const html = read("index.html");
+  assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" \/>/);
+  assert.doesNotMatch(html.replace(/<!--[\s\S]*?-->/g, ""), /interactive-widget/);
+  assert.match(html, /html\.vp-relayout, html\.vp-relayout body\{ height:100%; \}/);
+  const src = read("app.js");
+  assert.match(src, /function keepFieldInView\(/, "Q-52's keyboard handling stays");
+  assert.match(src, /document\.addEventListener\("visibilitychange", \(\) => \{ if \(document\.visibilityState === "visible"\) checkViewport\("vis"\); \}\);/);
+  assert.match(src, /window\.addEventListener\("pageshow", \(\) => checkViewport\("show"\)\);/);
+});
+
+test("Q-69: a short viewport after a sheet closes is scrolled back, relayouted, and reported with the numbers", async () => {
+  const { window, vp, probes } = await bootInstalled();
+  await wait(1200); // the render probe already saw it
+  const first = probes();
+  assert.ok(first.length >= 1, "the render probe reports the 100px gap");
+  const m = first[0].body.p_message;
+  assert.match(m, /^g100 sc393x852 ae\S+ ls\S+ ev\S+ fx3 v393x752 /, m);
+  assert.match(m, / why\S*v$/, "why carries v");
+  assert.ok(m.length <= 200 && /^[\x20-\x7E]*$/.test(m), m);
+  assert.ok(vp.scrolls >= 1, "scrolled to the top");
+  assert.ok(!window.document.documentElement.classList.contains("vp-relayout"), "the relayout class comes off again");
+  // A sheet closing on another tab: reported there, with the sheet's id and the event.
+  $(window, '#bottomTabBar [data-tab="history"]').click();
+  await wait(50);
+  const o = window.document.querySelector(".modal-overlay");
+  o.classList.add("open"); window.syncBackgroundInert();
+  o.classList.remove("open"); window.syncBackgroundInert();
+  await wait(1200);
+  const hist = probes().find((c) => c.body.p_screen === "history");
+  assert.ok(hist, "reported on history");
+  assert.match(hist.body.p_message, new RegExp("^g100 sc393x852 ae\\S+ ls" + o.id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 14) + " ev(sheet|-)"), hist.body.p_message);
+});
+
+test("Q-69: when scrolling to the top restores the viewport, the report says fx1", async () => {
+  const { probes } = await bootInstalled({ fix: true });
+  await wait(1200);
+  const m = (probes()[0] || { body: {} }).body.p_message || "";
+  assert.match(m, /^g0 sc393x852 .* fx1 /, m);
+});
+
+test("Q-69: a full-height viewport, landscape, or a field with the keyboard up: no viewport report", async () => {
+  const healthy = await bootInstalled({ innerHeight: 852 });
+  await wait(1200);
+  assert.ok(healthy.probes().every((c) => !/ why\S*v$/.test(c.body.p_message)), "no v at full height");
+  const { window, probes } = await bootInstalled();
+  await wait(1200);
+  const before = probes().length;
+  const input = window.document.createElement("input");
+  window.document.body.appendChild(input);
+  input.focus();
+  window.dispatchEvent(new window.Event("pageshow"));
+  await wait(400);
+  assert.equal(probes().length, before, "the keyboard is up: a short viewport is right");
+  assert.equal(window.eval("viewportGap()"), 100);
+  Object.defineProperty(window, "innerWidth", { configurable: true, get: () => 900 });
+  assert.equal(window.eval("viewportGap()"), 0, "landscape is not measured");
 });
