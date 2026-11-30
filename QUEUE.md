@@ -77,6 +77,15 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 ## Status (Claude, 2026-11-29 18:15)
 - Do NOT merge demo #202 yet (a red nightly lab would page). fixes NEXT, on the #202 branch: Q-75 (1) first (print every failure reason to the job log/summary; artifacts cannot be downloaded from sessions, Claude's proxy blocks them too), (2) WebKit cookie over https or non-Secure in lab only, (3) WebKit offline via new page, (4) Lighthouse 8 min. Re-run the lab once. Then Q-72 (P0): check first whether B fails because of the lab's old-app fixture/origin/CORS or the real app: the owner's real transfer on 2026-11-18 worked (old app v3.4.0 → club 3.7.x); if the club code regressed since, it is a live P0. Then Q-73, Q-74.
 
+## Status (fixes, 2026-11-30 04:30, #202 green with best of 3)
+- Lighthouse best of 3 is on #202 (874d7f3); the bar stays 90. The summary shows the median and each run's performance.
+- Lab run 46352747168, both apps at `main`: **green**.
+  - 62 runs: 62 passed, 0 failed.
+  - 206 screens: 0 with problems; axe: no violations.
+  - Lighthouse best of 3: performance 96, accessibility 100, best practices 100, SEO 90.
+  - Performance median 88; per run 88, 96, 84.
+- #202 is ready for the owner to merge. Not merged by fixes.
+
 ## Status (Claude for the owner, 2026-11-30 06:22)
 - Lighthouse decision: best of 3 runs on #202, bar stays 90. Also make the lab report the median of the 3 in the summary, so a slow trend is visible. Push it, run the lab once, and if green the owner merges #202.
 - Separate row Q-76: real LCP is 4.2 s cold on a mid phone in CI. Static LCP title already in HTML? Check what the LCP element is now and whether the hero image can be preloaded/smaller. Not a pilot blocker.
