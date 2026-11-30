@@ -15,7 +15,7 @@ let barWeight = 20;
 // Single source of truth for the app version. After bumping this, run
 // `npm run sync-version` to copy it into SW_VERSION in sw.js — `npm test`
 // fails if the two drift apart.
-const APP_VERSION = "3.23.0";
+const APP_VERSION = "3.23.1";
 
 // A movement typed into the WOD builder that isn't in the built-in list
 // above - persisted (see WODTAGSTORE), same "custom X" pattern as
@@ -220,9 +220,12 @@ function renderNavWho(opts) {
   // renderNavSettingsRow() immediately below this file's own copy of that
   // pattern), so "this card goes somewhere, and here's where" reads the
   // same way here as it does for Settings.
+  // Q-74 (WCAG 2.5.3): no aria-label. The spoken name is what the card shows (the name, this line, "מדליות"), so it
+  // always contains the visible text; the avatar's initial is decoration and is hidden from it.
+  const whoSub = noStreak ? "המדליות שלי" : streak > 0 ? `${streak} ${streak === 1 ? "יום" : "ימים"} ברצף` : "הרצף מתחיל באימון הבא";
   return `
-    <button class="who" data-action="open-achievements" aria-label="פתיחת המדליות" style="width:100%; text-align:inherit;">
-      <div class="who-avatar">${esc(initial)}</div>
+    <button class="who" data-action="open-achievements" style="width:100%; text-align:inherit;">
+      <div class="who-avatar" aria-hidden="true">${esc(initial)}</div>
       <div style="flex:1; min-width:0;">
         <div class="who-name">${userName ? bidiText(userName) : "אורח/ת"}</div>
         <!-- Design spec Appendix A.9: the zero-streak branch here used to
@@ -240,11 +243,11 @@ function renderNavWho(opts) {
              who land here - someone who has never trained and someone whose
              streak lapsed - which "בואו נתחיל להתאמן" was not, and it leaves
              "בואו נתחיל" to the two buttons that actually ask for a tap. -->
-        <div class="who-sub">${noStreak ? "המדליות שלי" : streak > 0 ? `${streak} ${streak === 1 ? "יום" : "ימים"} ברצף` : "הרצף מתחיל באימון הבא"}</div>
+        <div class="who-sub">${whoSub}</div>
       </div>
-      <div class="flex items-center gap-6" style="flex-shrink:0; color:var(--steel); font-size:var(--fs-1); font-weight:700;" aria-hidden="true">
+      <div class="flex items-center gap-6" style="flex-shrink:0; color:var(--steel); font-size:var(--fs-1); font-weight:700;">
         <span>מדליות</span>
-        <span style="transform:scaleX(-1); display:inline-flex;">${ICONS.chevron}</span>
+        <span style="transform:scaleX(-1); display:inline-flex;" aria-hidden="true">${ICONS.chevron}</span>
       </div>
     </button>`;
 }
@@ -4925,7 +4928,8 @@ function todaysLastSet() {
 function renderRepeatSet() {
   const t = todaysLastSet();
   if (!t || editingEntryId || ladderMode || logDate !== todayISO()) return "";
-  return `<button class="chip-btn primary log-repeat" data-action="repeat-last-set" aria-label="${esc(`רישום סט זהה — ${setShape(t)}`)}">${ICONS.repeat}<span>עוד סט זהה · <bdi class="mono">${esc(setShape(t))}</bdi></span></button>`;
+  // Q-74 (WCAG 2.5.3): no aria-label: the visible words are the name ("עוד סט זהה · 60 ק״ג × 5").
+  return `<button class="chip-btn primary log-repeat" data-action="repeat-last-set">${ICONS.repeat}<span>עוד סט זהה · <bdi class="mono">${esc(setShape(t))}</bdi></span></button>`;
 }
 // One tap: today's last set again, through saveSet() itself, so the sanity confirm, PR detection,
 // the club share question and the update guard all apply exactly as for the save button.
