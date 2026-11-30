@@ -1,3 +1,18 @@
+# 3.23.2 — the tab bar stays on the screen's bottom edge — 2026-11-30
+
+- Q-77, pilot blocker: on an installed iPhone the tab bar rose ~100pt over an empty band again (owner, 3.23.1).
+  - On an installed phone (standalone, under 900px) the document no longer scrolls: #appShell is the scroller.
+  - The bottom wrapper (#bottomNavWrap: install dock, toast, save bar, tab bar) is now a full-screen box anchored
+    at the top, 100lvh tall, with its children packed to its end. A short layout viewport (after the keyboard or a
+    resume) cannot lift it, as bottom:0 could.
+  - Browser tabs and the 900px+ layout are unchanged. The Q-52 keyboard handling and the Q-69 resume/blur
+    check-and-reset are kept.
+- Tab switches and "back to the top" scroll whichever element scrolls the page (pageScroller in app.js).
+- scripts/browser-check/layout-probe.mjs:
+  - counts only LayoutProbe reports (the Q-70 HandoffProbe shares the endpoint and had broken it since 3.23.0);
+  - checks that after the viewport goes 100px short and back, then a resume, the bar sits on the bottom edge of
+    all 5 tabs.
+
 # 3.23.1 — every control at least 44 px, spoken names that match — 2026-11-29
 
 - Q-74, found by the lab (haimunia-app-demo, Q-71): 'אין לי', 'חזרה' and the transfer screen's 'ביטול' (every

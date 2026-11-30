@@ -17,7 +17,9 @@ let failed = false;
 function check(label, ok, detail = "") { console.log(`${ok ? "PASS" : "FAIL"}  ${label}${detail ? " — " + detail : ""}`); if (!ok) failed = true; }
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
 const SAFE = (t) => t.replace(/env\(\s*safe-area-inset-bottom\s*(,\s*0(px)?)?\s*\)/g, "34px").replace(/env\(\s*safe-area-inset-top\s*(,\s*0(px)?)?\s*\)/g, "59px");
-const FAULT = "<style>#app{ transform:translateY(90px); } #bottomNavWrap::after{ content:''; position:fixed; left:0; right:0; bottom:0; height:60px; background:var(--surface); z-index:31; }</style>";
+const FAULT = "<style>#app{ transform:translateY(90px); } #bottomNavWrap::after{ content:''; position:fixed; left:0; right:0; bottom:0; height:60px; background:var(--surface); z-index:31; pointer-events:auto; }</style>";
+// pointer-events:auto: since Q-77 the bottom wrapper takes no taps itself (only its children do), so a cover that
+// stands for "something over the labels that takes the tap" says so.
 const target = await resolveLocalOnlyTarget();
 console.log(`Target: ${target.url} (local static server, installed-iPhone emulation)`);
 const browser = await chromium.launch();
@@ -29,7 +31,8 @@ async function run({ fault, standalone = true, height = 852 }) {
   const foreign = [];
   await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, async (route) => {
     const u = route.request().url();
-    if (/client_error_report/.test(u)) sent.push(JSON.parse(route.request().postData() || "{}"));
+    // Only the layout probe's own reports: the Q-70 invite check (HandoffProbe) uses the same endpoint.
+    if (/client_error_report/.test(u)) { const r = JSON.parse(route.request().postData() || "{}"); if (r.p_name === "LayoutProbe") sent.push(r); }
     else foreign.push(u);
     await route.fulfill({ status: 204, body: "" });
   });
@@ -55,12 +58,34 @@ async function run({ fault, standalone = true, height = 852 }) {
   await page.evaluate(() => document.querySelector('#bottomTabBar [data-tab="add"]').click()); // back: no second report
   await page.waitForTimeout(1400);
   const relayoutLeft = await page.evaluate(() => document.documentElement.classList.contains("vp-relayout"));
+  // Q-77: the viewport goes 100px short and back (the keyboard, a resume), then the app comes back to the front.
+  // On every tab the bar's bottom must be the viewport's bottom.
+  let afterResize = null;
+  if (standalone && !fault && height === 852) {
+    await page.setViewportSize({ width: 393, height: 752 });
+    await page.waitForTimeout(300);
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("pageshow")); });
+    await page.waitForTimeout(600);
+    afterResize = {};
+    for (const t of ["add", "history", "calendar", "wod", "club"]) {
+      const r = await page.evaluate((tab) => {
+        const b = document.querySelector(`#bottomTabBar [data-tab="${tab}"]`);
+        if (!b) return null;
+        b.click();
+        return new Promise((res) => setTimeout(() => res(Math.round(document.getElementById("bottomTabBar").getBoundingClientRect().bottom) - innerHeight), 250));
+      }, t);
+      if (r !== null) afterResize[t] = r;
+    }
+  }
   await context.close();
-  return { sent, foreign, relayoutLeft };
+  return { sent, foreign, relayoutLeft, afterResize };
 }
 
 const healthy = await run({ fault: false });
 check("installed, healthy layout: nothing is sent", healthy.sent.length === 0, JSON.stringify(healthy.sent.map((s) => s.p_message)));
+check("Q-77: after the viewport goes 100px short and back and the app resumes, the tab bar sits on the bottom edge of every tab",
+  !!healthy.afterResize && Object.keys(healthy.afterResize).length >= 4 && Object.values(healthy.afterResize).every((d) => d === 0), JSON.stringify(healthy.afterResize));
 const broken = await run({ fault: true });
 const screens = broken.sent.map((s) => s.p_screen).sort().join(",");
 check("installed, the reported fault: one report per tab, not more", screens === "add,history", screens);

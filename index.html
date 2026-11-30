@@ -1021,6 +1021,18 @@
      UX audit, defect 1: the two install banners are members of this same
      wrapper now, for exactly the same reason - see .install-dock below. */
   #bottomNavWrap{ position:fixed; left:0; right:0; bottom:0; z-index:30; }
+  /* Q-77: the installed app on a phone no longer hangs its tab bar off the layout viewport's bottom. iOS
+     standalone leaves that viewport short after the keyboard or a resume (Q-65/67/69), and anything with bottom:0
+     rose with it over an empty band. Here the document never scrolls (#appShell is the scroller) and the bottom
+     wrapper is a full-screen box anchored at the TOP, 100lvh tall (100vh where lvh is unknown), with its children
+     packed to its end: a short layout viewport cannot move it. The wrapper itself takes no taps; its children do.
+     Phones only (the 900px+ tier has the sidebar and no tab bar); browser tabs keep the document scroll. */
+  @media (display-mode: standalone) and (max-width: 899px){
+    html, body{ height:100%; overflow:hidden; overscroll-behavior:none; }
+    #appShell{ position:fixed; top:0; left:0; right:0; height:100vh; height:100lvh; overflow-x:hidden; overflow-y:auto; overscroll-behavior-y:contain; -webkit-overflow-scrolling:touch; }
+    #bottomNavWrap{ top:0; bottom:auto; height:100vh; height:100lvh; display:flex; flex-direction:column; justify-content:flex-end; pointer-events:none; }
+    #bottomNavWrap > *{ pointer-events:auto; flex:none; width:100%; box-sizing:border-box; }
+  }
   /* ---- Log screen, layout A (3.13.0): controls first, no scroll at 390x844 and 360x780 ----
      scripts/browser-check/log-layout-fits.mjs measures it. The photo shrinks to a band once an exercise is
      chosen; the last session, "עוד סט זהה", the plate visualizer and the steppers come first. */

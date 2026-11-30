@@ -15,7 +15,7 @@ let barWeight = 20;
 // Single source of truth for the app version. After bumping this, run
 // `npm run sync-version` to copy it into SW_VERSION in sw.js — `npm test`
 // fails if the two drift apart.
-const APP_VERSION = "3.23.1";
+const APP_VERSION = "3.23.2";
 
 // A movement typed into the WOD builder that isn't in the built-in list
 // above - persisted (see WODTAGSTORE), same "custom X" pattern as
@@ -8311,6 +8311,20 @@ function scheduleLayoutProbe() {
 // has the keyboard), it puts it back: scroll to the top; if the gap stays, one forced relayout. Then it reports what
 // it saw and whether that worked (fx: 1 scrolling fixed it, 2 the relayout did, 3 neither), once per tab a day.
 const vpLast = { event: "-", at: 0, sheet: "-" };
+// Q-77: what scrolls the page. On an installed phone #appShell does (index.html, the Q-77 shell); elsewhere the
+// document. Every "back to the top" and "where was this tab" goes through here.
+function pageScroller() {
+  const shell = document.getElementById("appShell");
+  if (shell) {
+    try { const o = getComputedStyle(shell).overflowY; if (o === "auto" || o === "scroll") return shell; } catch (e) { /* the document */ }
+  }
+  return document.scrollingElement || document.documentElement;
+}
+function pageScrollTop() { const s = pageScroller(); return s === document.scrollingElement || s === document.documentElement ? window.scrollY : s.scrollTop; }
+function pageScrollTo(y) {
+  const s = pageScroller();
+  if (s === document.scrollingElement || s === document.documentElement) window.scrollTo(0, y); else s.scrollTop = y;
+}
 function viewportGap() {
   if (!isStandalone() || !window.screen) return 0;
   const w = window.innerWidth, h = window.innerHeight;
@@ -8391,7 +8405,7 @@ function measureLayout() {
   if (gap > 40) why.push("v");
   const barBox = bar && bar.getClientRects().length ? bar.getBoundingClientRect() : null;
   if (barBox && Math.abs(barBox.bottom - vh) > 2) why.push("t");
-  if (header && window.scrollY <= 2 && header.getClientRects().length && header.getBoundingClientRect().top - safeTop > 40) why.push("h");
+  if (header && pageScrollTop() <= 2 && header.getClientRects().length && header.getBoundingClientRect().top - safeTop > 40) why.push("h");
   let hit = "tb";
   if (bar) {
     for (const btn of bar.querySelectorAll(".tabbtn")) {
@@ -8405,7 +8419,7 @@ function measureLayout() {
   }
   const root = getComputedStyle(document.documentElement);
   const line = "v" + n(window.innerWidth) + "x" + n(vh) + " vv" + (vv ? n(vv.height) + "/" + n(vv.offsetTop) : "-") +
-    " sy" + n(window.scrollY) + " sh" + n(document.documentElement.scrollHeight) + " sa" + n(safeTop) + "/" + n(safeBottom) +
+    " sy" + n(pageScrollTop()) + " sh" + n(pageScroller().scrollHeight) + " sa" + n(safeTop) + "/" + n(safeBottom) +
     " z" + (typeof pageZoom === "function" ? Math.round(pageZoom() * 100) : "x") + " fs" + n(parseFloat(root.fontSize)) + " ts" + (textScalePref === "large" ? "l" : "n") +
     " ap" + box(document.getElementById("app")) + " hd" + box(header) + " nw" + box(wrap) + " tb" + box(bar) +
     " k" + (kids || "-") + " hit" + hit + " why" + (why.join("") || "-");
@@ -8615,10 +8629,10 @@ document.addEventListener("click", (e) => {
   // goes to the top, as a tab bar does.
   else if (action === "switch-tab") {
     const next = el.dataset.tab;
-    if (next === tab) { closeNavMenu(); render(); window.scrollTo(0, 0); return; }
-    tabScroll[tab] = window.scrollY;
+    if (next === tab) { closeNavMenu(); render(); pageScrollTo(0); return; }
+    tabScroll[tab] = pageScrollTop();
     tab = next; closeNavMenu(); render();
-    window.scrollTo(0, tabScroll[next] || 0);
+    pageScrollTo(tabScroll[next] || 0);
   }
   // Q-43a: the ☰ menu is gone from the header; an old link to it opens Settings, which holds what it held.
   else if (action === "open-nav-menu") { openSettings(); }
@@ -8747,7 +8761,7 @@ document.addEventListener("click", (e) => {
     endLadder(); // a ladder is scoped to one day
     tab = "add";
     render();
-    window.scrollTo(0, 0);
+    pageScrollTo(0);
   }
   // Also from 2.x: a search that matched nothing offers its own way back.
   else if (action === "clear-history-search") {
