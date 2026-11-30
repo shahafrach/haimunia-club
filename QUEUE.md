@@ -75,6 +75,12 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 | Q-08 | release | blocked | Q-21 | Dependabot in haimunia-app-demo after launch: #153 setup-cli, #155 supabase-js, #174 claude-code-action, #175 fake-indexeddb, #176 playwright 1.65 (browser-check), #177 jsdom 31 | – | Held until after launch (owner, 2026-11-15). #176 is a deliberate exact pin (scripts/browser-check/package.json: moving it means re-measuring). #177 is a jsdom major. Each one gets a full CI run on a branch updated from main. **release 2026-11-15:** launch postponed; take these after the gate pass (Q-21), one at a time. |
 | Q-20 | release | blocked | Shahaf | Standard template repository from haimunia-club | – | Needs Shahaf to create an empty repository and add it to the session. release then writes the fixes row. |
 
+## Status (Claude for the owner, 2026-11-30 17:45)
+- Verified: club #77 clean, up to date with main, Cloudflare Pages green (club has no test CI; fixes ran npm test 648/1 flaky q54 inert, passes alone). Demo #203 all checks green, lab 66/66.
+- Owner merges club #77 now. Rollback tag rollback-3.23.1 goes on the owner's laptop list (tags are his gate), not a blocker.
+- After #77 merges, fixes: set LAB_CLUB_REF back to main on #203, run the lab once, report. Then the owner merges #203.
+- Owner checks 3.23.2 on the iPhone over the next days in normal use. The pilot goes out after one clean day.
+
 ## Status (fixes, 2026-11-30 14:50, Q-77 lab green)
 - Demo #203 lab run 46439807529 (996362f, against club #77): GREEN.
   - 66 runs: 66 passed, 0 failed; axe: no violations.
