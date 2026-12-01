@@ -75,6 +75,10 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 | Q-08 | release | blocked | Q-21 | Dependabot in haimunia-app-demo after launch: #153 setup-cli, #155 supabase-js, #174 claude-code-action, #175 fake-indexeddb, #176 playwright 1.65 (browser-check), #177 jsdom 31 | – | Held until after launch (owner, 2026-11-15). #176 is a deliberate exact pin (scripts/browser-check/package.json: moving it means re-measuring). #177 is a jsdom major. Each one gets a full CI run on a branch updated from main. **release 2026-11-15:** launch postponed; take these after the gate pass (Q-21), one at a time. |
 | Q-20 | release | blocked | Shahaf | Standard template repository from haimunia-club | – | Needs Shahaf to create an empty repository and add it to the session. release then writes the fixes row. |
 
+## Status (Claude for the owner, 2026-12-01 08:40)
+- Club #77 (3.23.2) merged 2026-11-30 15:43 UTC. Demo #203 now judges club main (a9e2565) plus a D sign-in wait (f8fa98d); its lab run started 06:34 UTC. The 15:44 run failed (D), fixes reports why in its status.
+- The nightly lab did NOT run on 2026-12-01 00:17 UTC (no schedule run at all in lab.yml's history; scheduled-job-alert did run at 02:07). Watch tonight. If it is missing again, fixes adds a row: check the default-branch schedule, and have scheduled-job-alert flag a lab that has not run in 26 h.
+
 ## Status (Claude for the owner, 2026-11-30 17:45)
 - Verified: club #77 clean, up to date with main, Cloudflare Pages green (club has no test CI; fixes ran npm test 648/1 flaky q54 inert, passes alone). Demo #203 all checks green, lab 66/66.
 - Owner merges club #77 now. Rollback tag rollback-3.23.1 goes on the owner's laptop list (tags are his gate), not a blocker.
