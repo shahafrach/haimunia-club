@@ -1,3 +1,23 @@
+# 3.23.3 — a member never sees the join card — 2026-12-01
+
+- Q-79: on an installed iPhone, a club member saw the "הצטרפות למועדון" card on רישום for a moment on open.
+  - Cause: the card showed whenever the club was not loaded yet, which on every cold open is the case for a member
+    too.
+  - src/connect.js membership() answers "member", "not" or "unknown". It reads, in order: the loaded account; the last
+    membership this device saw (a hint in the settings store, `haimunia:clubMember`); and whether a session is
+    stored at all.
+  - The join card shows only for "not", on רישום and on the מועדון tab. While it is unknown: nothing on רישום, and
+    "טוענים את המועדון…" on the מועדון tab.
+  - Settings' club line shows the last known answer, or "בודקים את החיבור…", never "not connected", while the
+    account loads.
+  - Sign-out, account delete and "delete everything" clear the hint.
+- scripts/browser-check/join-card-member.mjs:
+  - a member whose club takes 3 s to load is sampled every 40 ms on רישום and the מועדון tab: no card;
+  - a signed-in club-less device and a guest still get it.
+  - It fails on 3.23.2 (the card seen from 176 ms) and passes here.
+- test/connect.test.mjs (Q-70 first launch): the arrival check (probeHandoff, fire-and-forget) is waited for, at most
+  2 s, before the same assertion. The hint's one settings write in that flow can land it a moment after the join.
+
 # 3.23.2 — the tab bar stays on the screen's bottom edge — 2026-11-30
 
 - Q-77, pilot blocker: on an installed iPhone the tab bar rose ~100pt over an empty band again (owner, 3.23.1).

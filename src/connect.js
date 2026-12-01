@@ -22,6 +22,9 @@
 // shared scope, only inside function bodies.
 (function () {
   var CHOICE_KEY = "haimunia:connectChoice"; // "offline" | "connected"
+  // Q-79: the last membership this device saw (true in the club, false not), in the settings store like the choice.
+  // A hint only: the account load overwrites it. Until it is read, a device with a stored session is "unknown".
+  var MEMBER_KEY = "haimunia:clubMember";
   var AUTH_STORAGE_KEY = "haimunia:auth";
   var TURNSTILE_URL = "https://challenges.cloudflare.com/turnstile/v0/api.js";
   var USERNAME_RE = /^[a-z0-9_]{3,24}$/;
@@ -229,13 +232,14 @@
     var user = sess && sess.data && sess.data.session ? sess.data.session.user : null;
     S.user = user && !user.is_anonymous ? user : (user || null);
     S.profile = null; S.inClub = null; S.clubId = null; S.role = null; S.clubName = ""; S.shareDefaults = {};
-    if (!user) { changed(); return; }
+    if (!user) { S.accountLoaded = true; rememberMember(false); changed(); return; }
     // Only the club. The same account can also be in BOX-LOG couple or friends circles, which this
     // app never shows (decisions.md, "Haimunia club").
     var m = await c.from("circle_members").select("club_id,role,share_defaults,clubs!inner(type,name)")
       .eq("user_id", user.id).eq("clubs.type", "club");
     if (m.error) throw m.error;
     S.inClub = (m.data || []).length > 0;
+    rememberMember(S.inClub);
     if (S.inClub) {
       S.clubId = m.data[0].club_id; S.role = m.data[0].role;
       S.clubName = (m.data[0].clubs && m.data[0].clubs.name) || "";
@@ -244,7 +248,26 @@
     var p = await c.from("profiles").select("display_name,emoji").eq("id", user.id).maybeSingle();
     if (p.error) throw p.error;
     S.profile = p.data || null;
+    S.accountLoaded = true;
     changed();
+  }
+  function rememberMember(v) {
+    var next = v === null ? null : !!v;
+    if (S.memberHint === next) return; // unchanged: no write
+    S.memberHint = next;
+    try { dbSetSetting(MEMBER_KEY, next).catch(function () {}); } catch (e) { /* a hint only */ }
+  }
+  // Q-79: "member", "not" or "unknown". Unknown while this device has no answer yet: the account is still loading
+  // (or could not load offline) and it never saw one. Every join prompt shows only for "not".
+  function membership() {
+    if (S.accountLoaded) return signedIn() && S.inClub ? "member" : "not";
+    if (S.memberHint === true) return "member";
+    if (S.memberHint === false) return "not";
+    if (S.initDone && S.choice !== "connected") return "not"; // offline or never chose: nothing to load
+    var session = null;
+    try { session = localStorage.getItem(AUTH_STORAGE_KEY); } catch (e) { session = null; }
+    if (!session) return "not"; // no stored session: this device cannot be signed in, so not a member here
+    return "unknown";
   }
   var listeners = [];
   function changed() { listeners.forEach(function (f) { try { f(); } catch (e) {} }); }
@@ -886,6 +909,7 @@
     try { var c = await getClient(); await c.auth.signOut(); } catch (e) {}
     dropRecoveryCode();
     S.user = null; S.profile = null; S.inClub = null; S.clubId = null; S.role = null; S.drafts = {};
+    S.accountLoaded = false; rememberMember(null);
     changed();
     setChoice("offline");
     S.view = "start"; paint();
@@ -937,6 +961,7 @@
     S.busy = false;
     dropRecoveryCode();
     S.user = null; S.profile = null; S.inClub = null; S.clubId = null; S.role = null; S.clubName = ""; S.drafts = {}; joinToken = null;
+    S.accountLoaded = false; rememberMember(null);
     setChoice("offline");
     changed();
     S.view = "start";
@@ -949,6 +974,7 @@
   function forget() {
     try { localStorage.removeItem(AUTH_STORAGE_KEY); } catch (e) {}
     S.user = null; S.profile = null; S.inClub = null; S.clubId = null; S.role = null; S.choice = null; joinToken = null;
+    S.accountLoaded = false; rememberMember(null);
     S.onboard = null; S.recoverySaved = true; cookieToken = "";
     dropRecoveryCode();
     changed();
@@ -1444,7 +1470,23 @@
     if (typeof hasAnyMemberData === "function" && hasAnyMemberData()) { setOnboard(null); return false; } // eslint-disable-line no-undef
     open("restore-offer", true); return true;
   }
+  // Q-79: when init has run its course, the join prompts can decide (a club-less device shows the card then, if it
+  // had no answer at first paint). Last, and only if the answer changed, so nothing in the first-run order does.
   async function init() {
+    var before = membership();
+    // The hint is read beside the first-run flow, never in front of it: nothing in that order may wait on it. A
+    // device with no stored session needs no hint ("not" already), so a first launch does no extra read.
+    var session = null;
+    try { session = localStorage.getItem(AUTH_STORAGE_KEY); } catch (e) { session = null; }
+    if (session) dbGetSetting(MEMBER_KEY).then(function (h) {
+      if (S.memberHint !== undefined && S.memberHint !== null) return; // the account already answered
+      var was = membership();
+      S.memberHint = typeof h === "boolean" ? h : null;
+      if (membership() !== was) changed();
+    }, function () { /* no hint */ });
+    try { await initFlow(); } finally { S.initDone = true; if (membership() !== before) changed(); }
+  }
+  async function initFlow() {
     wire();
     var c = null;
     try { c = await dbGetSetting(CHOICE_KEY); } catch (e) {}
@@ -1509,6 +1551,7 @@
     init: init, open: open, close: close, openFirstRun: openFirstRun, forget: forget,
     needsRecoverySave: needsRecoverySave,
     openRecoveryCard: function () { if (!signedIn()) return; readRecoveryCode().then(function (c) { S.code = c; S.copied = false; open("code-view", false); }); },
+    membership: membership,
     isOpen: isOpen, enabled: enabled, parseToken: parseToken, isCode: isCode, opensInstall: opensInstall, joinWith: joinWith,
     getClient: getClient,
     onChange: function (f) { listeners.push(f); },
@@ -1521,6 +1564,9 @@
     setShareDefaults: function (d) { S.shareDefaults = Object.assign({}, S.shareDefaults || {}, d || {}); changed(); },
     statusLabel: function () {
       if (!enabled()) return null;
+      // Q-79: while the account loads, the last known answer, never "not connected" for a member.
+      if (!S.accountLoaded && membership() === "member") return { title: "המועדון", sub: "מחוברים וחברים במועדון" };
+      if (!S.accountLoaded && S.choice === "connected" && !S.offline) return { title: "המועדון", sub: "בודקים את החיבור…" };
       if (S.choice === "connected" && !signedIn() && !S.offline) return { title: "המועדון", sub: "לא מחוברים בטלפון הזה. נכנסים שוב עם שם המשתמש" };
       if (S.choice !== "connected" || !signedIn()) return { title: "חיבור למועדון", sub: "אפשר להתחבר עם שם משתמש ולהצטרף למועדון" };
       return { title: "המועדון", sub: S.inClub ? "מחוברים וחברים במועדון" : "מחוברים, עדיין לא במועדון" };

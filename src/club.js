@@ -406,6 +406,16 @@
     var i = info();
     // Q-49: a guest gets the same join code field as on רישום (the one join component), on the club's own page.
     if (!i.inClub) {
+      // Q-79: a member whose club is still loading (or a device that does not know yet) gets the page without the
+      // join card; the club fills in when it arrives (onChange renders again).
+      var m = connect() && typeof connect().membership === "function" ? connect().membership() : "not";
+      if (m !== "not") {
+        return '<section class="scene-page scene-page--community" aria-labelledby="pageTitle-club">' +
+          '<div class="scene-page__media" aria-hidden="true"></div><div class="scene-page__scrim" aria-hidden="true"></div>' +
+          '<div class="scene-page__intro"><h1 id="pageTitle-club" class="scene-page__title">' + esc(i.clubName || "מועדון") + "</h1></div>" +
+          '<div class="scene-sheet"><div class="stripe-ribbon" aria-hidden="true"></div>' +
+          '<div class="join-lead" role="status" data-club="loading">טוענים את המועדון…</div></div></section>';
+      }
       return '<section class="scene-page scene-page--community" aria-labelledby="pageTitle-club">' +
         '<div class="scene-page__media" aria-hidden="true"></div><div class="scene-page__scrim" aria-hidden="true"></div>' +
         '<div class="scene-page__intro"><h1 id="pageTitle-club" class="scene-page__title">מועדון</h1></div>' +
