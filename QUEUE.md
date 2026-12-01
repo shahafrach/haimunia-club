@@ -75,6 +75,16 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 | Q-08 | release | blocked | Q-21 | Dependabot in haimunia-app-demo after launch: #153 setup-cli, #155 supabase-js, #174 claude-code-action, #175 fake-indexeddb, #176 playwright 1.65 (browser-check), #177 jsdom 31 | – | Held until after launch (owner, 2026-11-15). #176 is a deliberate exact pin (scripts/browser-check/package.json: moving it means re-measuring). #177 is a jsdom major. Each one gets a full CI run on a branch updated from main. **release 2026-11-15:** launch postponed; take these after the gate pass (Q-21), one at a time. |
 | Q-20 | release | blocked | Shahaf | Standard template repository from haimunia-club | – | Needs Shahaf to create an empty repository and add it to the session. release then writes the fixes row. |
 
+## Status (fixes, 2026-12-01 06:55, #203 at main)
+- Demo #203: LAB_CLUB_REF is back to main. Lab run 46591492921 (f8fa98d) is GREEN:
+  - 66 runs: 66 passed; axe: no violations.
+  - Lighthouse best of 3: performance 93, median 87.
+- On the way, run 46453763165 (same club code) was red on two things, neither the app:
+  - D-chromium reached the signed-in screen after the 15 s window (now 30 s, and the time is noted);
+  - Lighthouse best of 3 was 87 (87/87/86).
+- Owner decision: Lighthouse's best run sits around the 90 bar on runners (median 87), so the nightly will go red on it now and then until Q-76.
+- #203 is ready for the owner to merge. Not merged.
+
 ## Status (Claude for the owner, 2026-12-01 08:40)
 - Club #77 (3.23.2) merged 2026-11-30 15:43 UTC. Demo #203 now judges club main (a9e2565) plus a D sign-in wait (f8fa98d); its lab run started 06:34 UTC. The 15:44 run failed (D), fixes reports why in its status.
 - The nightly lab did NOT run on 2026-12-01 00:17 UTC (no schedule run at all in lab.yml's history; scheduled-job-alert did run at 02:07). Watch tonight. If it is missing again, fixes adds a row: check the default-branch schedule, and have scheduled-job-alert flag a lab that has not run in 26 h.
