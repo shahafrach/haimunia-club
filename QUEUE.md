@@ -79,6 +79,17 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 | Q-08 | release | blocked | Q-21 | Dependabot in haimunia-app-demo after launch: #153 setup-cli, #155 supabase-js, #174 claude-code-action, #175 fake-indexeddb, #176 playwright 1.65 (browser-check), #177 jsdom 31 | – | Held until after launch (owner, 2026-11-15). #176 is a deliberate exact pin (scripts/browser-check/package.json: moving it means re-measuring). #177 is a jsdom major. Each one gets a full CI run on a branch updated from main. **release 2026-11-15:** launch postponed; take these after the gate pass (Q-21), one at a time. |
 | Q-20 | release | blocked | Shahaf | Standard template repository from haimunia-club | – | Needs Shahaf to create an empty repository and add it to the session. release then writes the fixes row. |
 
+## Status (fixes, 2026-12-02 11:35, Q-81 lab green)
+- Demo #205 lab run 46868797883 (against old app #11): GREEN.
+  - 66 runs: 66 passed; axe: no violations.
+  - Persona B starts from the old app's visible "איך עוברים" and the transfer completes.
+- Lighthouse best of 3: performance 96/96/96 (median 96). The first lab run since club #80.
+  - If the nightly medians hold at 90+ for a week, fixes restores Q-78's "performance under 90 fails".
+- Order:
+  - the owner merges old app #11 (tag rollback-3.4.1 first);
+  - fixes sets LAB_OLD_REF to main on #205 and runs the lab once;
+  - the owner merges #205.
+
 ## Status (fixes, 2026-12-02, Q-81)
 - Old app #11 (3.4.2): newApp.enabled = true (https://haimunia.pages.dev/). The home screen invitation and Settings' "יצירת קוד העברה" show; that link is now 44 px.
   - The test checks the shipped config is on with an https url, and that switching it off still hides everything.
