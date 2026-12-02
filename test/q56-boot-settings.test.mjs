@@ -21,7 +21,7 @@ test("boot reads settings in one getAll, not twelve gets", async () => {
 import fs from "node:fs";
 const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
 test("the boot splash carries the רישום photo and title; the photo and the title face are preloaded", () => {
-  assert.match(html, /<div id="loading" class="boot-splash" role="status" aria-live="polite">\s*<!--[\s\S]*?-->\s*<div class="boot-photo" aria-hidden="true">\s*<div class="boot-title">רישום אימון<\/div>/);
+  assert.match(html, /<div id="loading" class="boot-splash" role="status" aria-live="polite">\s*(?:<!--[\s\S]*?-->\s*)?<div class="boot-photo" aria-hidden="true">\s*<div class="boot-title">רישום אימון<\/div>/);
   assert.match(html, /\.boot-photo\{ align-self:stretch; height:clamp\(360px, 58svh, 520px\);/);
   assert.match(html, /<link rel="preload" href="\.\/assets\/club-photos\/add-stripe-wall\.webp" as="image" type="image\/webp" fetchpriority="high" \/>/);
   assert.match(html, /<link rel="preload" href="\.\/assets\/fonts\/secularone-400-hebrew\.woff2" as="font" type="font\/woff2" crossorigin \/>/);

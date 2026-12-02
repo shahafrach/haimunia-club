@@ -1,3 +1,16 @@
+# 3.23.4 — a lighter page: index.html's notes move out — 2026-12-02
+
+- Q-76: the first paint waited for the browser to parse all of index.html, and half of it was comments (126 KB
+  of 257 KB).
+  - The 265 comments (CSS and HTML) are now in docs/index-notes.md, in page order, under the selector or tag that
+    follows each, with its old line number. docs/ is not served (functions/_middleware.js).
+  - index.html is now 131 KB. Nothing else changed: in Chromium, the old and the new page give the same CSSOM
+    (688 rules) and the same DOM, comments and blank text aside.
+  - Local Lighthouse, mobile, 3 runs x 2 batches. Before: 93/87/93 and 87/93/93; best-run LCP 3.1 s, FCP 1.7 s.
+    After: 89/96/89 and 90/89/96; best-run LCP 2.8 s, FCP 1.4 s. The medians move within the noise.
+  - test/index-comments.test.mjs keeps the page's own comments under 2 KB; new notes go in docs/index-notes.md.
+  - test/q56-boot-settings.test.mjs no longer requires a comment inside the boot splash markup.
+
 # 3.23.3 — a member never sees the join card — 2026-12-01
 
 - Q-79: on an installed iPhone, a club member saw the "הצטרפות למועדון" card on רישום for a moment on open.
