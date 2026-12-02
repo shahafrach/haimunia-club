@@ -686,3 +686,60 @@ test("Q-52: split ceremony: challenge ready before the button, credentials.get c
   assert.equal(verified.credential.id, "cred1");
   assert.ok(log, "booted");
 });
+
+// Q-83: the sign-in screen never waits on a server step without a limit (lab D: "רגע…" for 30 s+).
+const Q83_CRED = () => ({ id: "cred1", rawId: new Uint8Array([1, 2]).buffer, type: "public-key", response: { clientDataJSON: new Uint8Array([3]).buffer, authenticatorData: new Uint8Array([4]).buffer, signature: new Uint8Array([5]).buffer, userHandle: null }, getClientExtensionResults: () => ({}) });
+test("Q-83: a passkey verify that never answers: the screen leaves 'רגע…', says so, offers 'נסו שוב', and no second challenge is fetched meanwhile", async () => {
+  const { window } = await signedOutDevice({ ios: true });
+  window.haimuniaConnect._setStepLimit(200);
+  const c = await window.haimuniaConnect.getClient();
+  let started = 0;
+  c.auth._startPasskeyAuthentication = async () => { started++; return { data: { challenge_id: "ch" + started, options: { challenge: "AAAA", rpId: "haimunia.pages.dev", allowCredentials: [] } }, error: null }; };
+  c.auth._verifyPasskeyAuthentication = () => new Promise(() => {}); // never answers
+  Object.defineProperty(window.navigator, "credentials", { value: { get: () => Promise.resolve(Q83_CRED()), store: async () => {} }, configurable: true });
+  window.haimuniaConnect.open("login");
+  await until(() => window.document.querySelector("#connectBody [data-connect='passkey-signin']"), "button");
+  window.document.querySelector("#connectBody [data-connect='passkey-signin']").click();
+  await until(() => /רגע/.test(window.document.getElementById("connectBody").textContent), "busy");
+  assert.equal(started, 1, "no second challenge while the verify is under way");
+  await until(() => !/רגע…/.test(window.document.getElementById("connectBody").textContent) && /חיבור|נסו|לנסות/.test(window.document.getElementById("connectBody").textContent), "out of the busy state");
+  await until(() => window.document.querySelector("#connectBody [data-connect='passkey-signin']"), "the button is back");
+  assert.match(window.document.querySelector("#connectBody [data-connect='passkey-signin']").textContent, /נסו שוב עם Face ID/);
+  window.haimuniaConnect._setStepLimit(0);
+});
+
+test("Q-83: tapping the button while the quiet autofill offer waits aborts that offer and starts the ceremony at once", async () => {
+  const { window } = await signedOutDevice({ ios: true });
+  const c = await window.haimuniaConnect.getClient();
+  c.auth._startPasskeyAuthentication = async () => ({ data: { challenge_id: "ch1", options: { challenge: "AAAA", rpId: "haimunia.pages.dev", allowCredentials: [] } }, error: null });
+  let verified = null;
+  c.auth._verifyPasskeyAuthentication = async (a) => { verified = a; return { data: { user: DANA }, error: null }; };
+  const calls = [];
+  Object.defineProperty(window.navigator, "credentials", { value: {
+    get: (o) => { calls.push(o); if (o.mediation === "conditional") return new Promise((_, reject) => o.signal.addEventListener("abort", () => reject(new window.DOMException("aborted", "AbortError")))); return Promise.resolve(Q83_CRED()); },
+    store: async () => {} }, configurable: true });
+  window.PublicKeyCredential = window.PublicKeyCredential || function () {};
+  window.PublicKeyCredential.isConditionalMediationAvailable = async () => true;
+  window.haimuniaConnect.open("login");
+  await until(() => calls.some((o) => o.mediation === "conditional"), "the quiet offer is waiting");
+  const cond = calls.find((o) => o.mediation === "conditional");
+  window.document.querySelector("#connectBody [data-connect='passkey-signin']").click();
+  assert.equal(cond.signal.aborted, true, "the waiting offer is aborted by the tap");
+  assert.ok(calls.some((o) => o.mediation !== "conditional"), "the tap's own ceremony started");
+  await until(() => verified, "verified");
+});
+
+test("Q-83: the account load after a good verify is limited too: a hang ends in the connection message", async () => {
+  const { window } = await signedOutDevice({ ios: true });
+  window.haimuniaConnect._setStepLimit(200);
+  const c = await window.haimuniaConnect.getClient();
+  c.auth._startPasskeyAuthentication = async () => ({ data: { challenge_id: "ch1", options: { challenge: "AAAA", rpId: "haimunia.pages.dev", allowCredentials: [] } }, error: null });
+  c.auth._verifyPasskeyAuthentication = async () => ({ data: { user: DANA }, error: null });
+  c.auth.getSession = () => new Promise(() => {}); // the account load never finishes
+  Object.defineProperty(window.navigator, "credentials", { value: { get: () => Promise.resolve(Q83_CRED()), store: async () => {} }, configurable: true });
+  window.haimuniaConnect.open("login");
+  await until(() => window.document.querySelector("#connectBody [data-connect='passkey-signin']"), "button");
+  window.document.querySelector("#connectBody [data-connect='passkey-signin']").click();
+  await until(() => !/רגע…/.test(window.document.getElementById("connectBody").textContent) && /חיבור|לנסות/.test(window.document.getElementById("connectBody").textContent), "out of the busy state");
+  window.haimuniaConnect._setStepLimit(0);
+});

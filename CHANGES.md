@@ -1,3 +1,26 @@
+# 3.23.6 — sign-in never hangs on "רגע…" — 2026-12-02
+
+- Q-83: in the lab (haimunia-app-demo run 46925021573, persona D), a new phone's sign-in screen stayed on "רגע…"
+  for over 30 s. Two causes, both fixed:
+  - NET_FAIL, the "no connection" message, was removed in 5a04865 (Q-38c/d/e) while four places kept using it. A
+    lost connection during a passkey sign-in, "שכחתי סיסמה" or the recovery card threw a ReferenceError instead of
+    saying so, and the screen never left "רגע…". It is back.
+  - No server step around a sign-in had a limit. Each now has 15 s, after which it counts as a lost connection, the
+    screen leaves "רגע…" and says so, and the Face ID button reads "נסו שוב עם Face ID". The steps:
+    - the passkey verify;
+    - the password sign-in (and the one after a password reset);
+    - loading the account;
+    - the restore check.
+  - The Face ID ceremony itself (the member choosing) is never limited.
+- While a sign-in is under way, no second passkey challenge is fetched beside it (it raced the verify).
+- A tap on the Face ID button still aborts the quiet autofill offer (conditional mediation) first, then starts its
+  own ceremony.
+- test/connect.test.mjs:
+  - a verify that never answers ends in the message and "נסו שוב", with no second challenge;
+  - the tap aborts the waiting autofill offer;
+  - a hanging account load after a good verify ends in the message.
+- A scan with ESLint's no-undef over every script the app loads found no other undefined name.
+
 # 3.23.5 — a transfer code survives a cold server — 2026-12-02
 
 - Q-82: the lab (haimunia-app-demo run 46875111811) got a 503 from transfer-take on a cold start, and the member saw
