@@ -80,6 +80,17 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 | Q-08 | release | blocked | Q-21 | Dependabot in haimunia-app-demo after launch: #153 setup-cli, #155 supabase-js, #174 claude-code-action, #175 fake-indexeddb, #176 playwright 1.65 (browser-check), #177 jsdom 31 | – | Held until after launch (owner, 2026-11-15). #176 is a deliberate exact pin (scripts/browser-check/package.json: moving it means re-measuring). #177 is a jsdom major. Each one gets a full CI run on a branch updated from main. **release 2026-11-15:** launch postponed; take these after the gate pass (Q-21), one at a time. |
 | Q-20 | release | blocked | Shahaf | Standard template repository from haimunia-club | – | Needs Shahaf to create an empty repository and add it to the session. release then writes the fixes row. |
 
+## Status (fixes, 2026-12-02 16:50, #205 at main)
+- Demo #205 lab run 46925021573, both apps at main (6018841): 65/66. Lighthouse best of 3: 96.
+- B (this PR's subject) passed in all 8 runs.
+- The one failure is D-chromium-100-light step 2: after "כבר יש לי חשבון", the sign-in screen stayed on "רגע…" for 30 s+. No backend error, no console error.
+  - Not #205's change. D passed on the same club code in the run before, and was slow (>15 s) in 3 of 4 runs on 2026-11-30.
+- Proposed new row (owner to confirm): the passkey sign-in on the sign-in screen can stay busy for 30 s+.
+  - Find whether the conditional-mediation sign-in can hang (a verify call with no timeout?).
+  - Give it a time limit and a way back; D then proves it.
+- #205: the owner decides whether to merge on this run (the failure is D's, not B's), or to wait for that row.
+- fixes did not re-run: this session may not re-run a single lab job.
+
 ## Status (Claude for the owner, 2026-12-02 15:53)
 - Verified club #81 (3.23.5, clean, up to date) and old app #12 (3.4.3, up to date). Lab green 66/66 against both.
 - Rollback tags skipped (decided by Claude): each is a small retry change, a revert PR is the rollback.
