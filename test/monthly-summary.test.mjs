@@ -12,8 +12,11 @@ let n = 0;
 const epley = (w, r) => (r === 1 ? w : Math.round(w * (1 + r / 30) * 10) / 10);
 const set = (date, exerciseId, weight, reps, hour = 8) => ({ id: `s-${++n}`, ts: Date.parse(`${date}T${String(hour).padStart(2, "0")}:00:00Z`), exerciseId, type: "reps", weight, reps, sets: 1, date, isPR: false, est1RM: epley(weight, reps), durationSeconds: 0, groupId: null, blockLabel: null });
 const wod = (date) => ({ id: `w-${++n}`, ts: Date.parse(date + "T09:00:00Z"), date, wodId: "fran", scoreType: "time", rx: true, timeSeconds: 300, notes: null, isPR: false });
-async function withLog(sets, wods = []) {
-  const window = await bootApp();
+// Q-80: every app boot here runs at a pinned date (16 Nov 2026 unless a test says otherwise), so "the last full month"
+// is the same on any day the suite runs. The card renders against the page's clock; it failed every day from 1 Dec.
+const NOW = "2026-11-16T10:00:00Z";
+async function withLog(sets, wods = [], now = NOW) {
+  const window = await bootApp({ now });
   if (sets.length || wods.length) assert.equal(await window.importBackupData({ app: "box-log", version: 1, entries: sets, wodEntries: wods.map(wod) }), true);
   return window;
 }
@@ -68,13 +71,13 @@ test("an empty month says so in one line", async () => {
   const window = await withLog([set("2026-11-03", "back-squat", 100, 3)]);
   window.document.getElementById("tabHistoryBtn").click();
   const card = window.document.getElementById("monthlySummary");
-  // Rendered against the real clock: the last full month has nothing in this log unless today is in December.
+  // At the pinned 16 Nov, the last full month (October) has nothing in this log.
   const s = plain(window.monthlySummaries());
+  assert.equal(s.last.key, "2026-10");
+  assert.equal(s.last.workouts, 0);
   const lastBlock = card.querySelector(`[data-month="${s.last.key}"]`);
-  if (s.last.workouts === 0) {
-    assert.match(lastBlock.textContent, /לא נרשמו אימונים ב/);
-    assert.equal(lastBlock.querySelector(".month-workouts"), null, "no zero counters");
-  }
+  assert.match(lastBlock.textContent, /לא נרשמו אימונים ב/);
+  assert.equal(lastBlock.querySelector(".month-workouts"), null, "no zero counters");
   const none = await withLog([]);
   none.document.getElementById("tabHistoryBtn").click();
   const c2 = none.document.getElementById("monthlySummary");
@@ -112,4 +115,29 @@ test("nothing is stored or sent, and the club code never reads it", async () => 
   const { readFileSync } = await import("node:fs");
   const club = readFileSync(new URL("../src/club.js", import.meta.url), "utf8") + readFileSync(new URL("../src/connect.js", import.meta.url), "utf8");
   assert.ok(!/monthlySummar|סיכום חודשי/.test(club));
+});
+
+// Q-80: the card on the screen, at the edges of a month, with the page's own clock (no date passed in). Asia/Jerusalem
+// is UTC+2 in winter and UTC+3 in summer; DST ended on Sunday 25 Oct 2026 at 02:00 (clocks back to 01:00).
+test("Q-80: the card's months at the edges of a month and across the DST change, by the page's own clock", async () => {
+  const log = [...HISTORY, ...OCTOBER, set("2026-11-03", "back-squat", 100, 3), set("2026-12-01", "back-squat", 100, 3)];
+  const cases = [
+    // [page clock (UTC), last full month, current month, why]
+    ["2026-11-01T06:00:00Z", "2026-10", "2026-11", "the 1st of a month, morning"],
+    ["2026-11-30T21:30:00Z", "2026-10", "2026-11", "the last day of a month, 23:30 in Jerusalem"],
+    ["2026-11-30T22:30:00Z", "2026-11", "2026-12", "00:30 on 1 Dec in Jerusalem, still 30 Nov in UTC"],
+    ["2026-12-02T08:00:00Z", "2026-11", "2026-12", "the day this test first failed"],
+    ["2026-10-24T23:30:00Z", "2026-09", "2026-10", "the DST night: 02:30 summer time, 25 Oct"],
+    ["2026-10-25T00:30:00Z", "2026-09", "2026-10", "the DST night: 02:30 again, winter time"],
+    ["2027-01-01T00:30:00Z", "2026-12", "2027-01", "New Year: 02:30 on 1 Jan in Jerusalem"],
+  ];
+  for (const [now, last, current, why] of cases) {
+    const window = await withLog(log, [], now);
+    const s = plain(window.monthlySummaries());
+    assert.deepEqual([s.last.key, s.current.key], [last, current], why);
+    window.document.getElementById("tabHistoryBtn").click();
+    const card = window.document.getElementById("monthlySummary");
+    assert.ok(card.querySelector(`[data-month="${last}"]`), `${why}: the last full month's block`);
+    assert.ok(card.querySelector(`[data-month="${current}"]`), `${why}: the current month's block`);
+  }
 });
