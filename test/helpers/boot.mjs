@@ -103,6 +103,9 @@ export async function bootApp(opts = {}) {
   // factory and must resolve once its writes have committed.
   if (typeof opts.seed === "function") await opts.seed(window.indexedDB, window);
   if (opts.serviceWorkerStub) window.navigator.serviceWorker = opts.serviceWorkerStub;
+  // TEST_NOW=<iso> runs the whole suite "on" another day (Q-80: how the date-bound tests were found).
+  const now = opts.now !== undefined ? opts.now : process.env.TEST_NOW;
+  if (now !== undefined && now !== "") pinClock(window, now);
   if (typeof opts.beforeScripts === "function") opts.beforeScripts(window);
   window.eval(readAppSrc());
   // Import asks through the app's own confirm sheet (audit 2026-11, finding
@@ -230,3 +233,21 @@ export async function skipFirstRun(window) {
   if (skip) skip.click();
   if (overlay.classList.contains("open")) window.haimuniaConnect.close();
 }
+
+// Q-80: the page's clock, pinned. `now` (an ISO string or ms) is what new Date() and Date.now() say at boot; the clock
+// then runs on at real speed, so timers and "how long ago" still behave. A test about "this month", "this week" or
+// "today" passes on any day of the year only with this (monthly-summary failed every day from 2026-12-01).
+export function pinClock(window, now) {
+  const RealDate = window.Date;
+  const offset = (typeof now === "number" ? now : RealDate.parse(now)) - RealDate.now();
+  if (!Number.isFinite(offset)) throw new Error(`pinClock: not a date: ${now}`);
+  class PinnedDate extends RealDate {
+    constructor(...args) { if (args.length === 0) super(RealDate.now() + offset); else super(...args); }
+    static now() { return RealDate.now() + offset; }
+  }
+  window.Date = PinnedDate;
+  return PinnedDate;
+}
+
+// TEST_NOW pins the test files' own clock too (Node's Date), so a test that works out "today" itself agrees with the app.
+if (process.env.TEST_NOW) pinClock(globalThis, process.env.TEST_NOW);
