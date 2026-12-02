@@ -78,6 +78,21 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 | Q-08 | release | blocked | Q-21 | Dependabot in haimunia-app-demo after launch: #153 setup-cli, #155 supabase-js, #174 claude-code-action, #175 fake-indexeddb, #176 playwright 1.65 (browser-check), #177 jsdom 31 | – | Held until after launch (owner, 2026-11-15). #176 is a deliberate exact pin (scripts/browser-check/package.json: moving it means re-measuring). #177 is a jsdom major. Each one gets a full CI run on a branch updated from main. **release 2026-11-15:** launch postponed; take these after the gate pass (Q-21), one at a time. |
 | Q-20 | release | blocked | Shahaf | Standard template repository from haimunia-club | – | Needs Shahaf to create an empty repository and add it to the session. release then writes the fixes row. |
 
+## Status (fixes, 2026-12-02, Q-76 option (a))
+- Club #80 (3.23.4): 265 comments moved from index.html to docs/index-notes.md, by script. index.html is 257 KB -> 131 KB.
+  - Chromium: the same CSSOM (688 rules) and the same DOM before and after.
+  - test/index-comments keeps the page's comments under 2 KB.
+- Local Lighthouse, two batches of 3:
+  - main: 93/87/93 and 87/93/93; best LCP 3.1 s, FCP 1.7 s.
+  - #80: 89/96/89 and 90/89/96; best LCP 2.8 s, FCP 1.4 s.
+  - FCP, LCP and the best score improve. The median is within the noise.
+- So the Q-78 "performance under 90 fails" rule stays off until the CI nightly medians show 90+ for a week.
+- npm test: 650/1. The one is monthly-summary, fixed in #79.
+- Merge order for the owner:
+  - demo #204 (green);
+  - club #79 (tests only);
+  - club #80 (tag rollback-3.23.3 first). #80 is based on main after #78; it conflicts with nothing open.
+
 ## Status (fixes, 2026-12-02, Q-80)
 - Club #79 (tests only, no version): monthly-summary rendered its card on the real clock, so it was red every day from 2026-12-01, not only on the 1st.
   - The app code was right. bootApp({ now }) pins the page's clock; TEST_NOW=<iso> runs the whole suite on another day.
