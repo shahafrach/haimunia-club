@@ -1,3 +1,21 @@
+# 3.23.5 — a transfer code survives a cold server — 2026-12-02
+
+- Q-82: the lab (haimunia-app-demo run 46875111811) got a 503 from transfer-take on a cold start, and the member saw
+  "השרת לא ענה".
+  - Taking a transfer code (transfer-take), and creating one (transfer-put), now try once more about 1.5 s later.
+    They do this when the function did not answer: a 502, 503 or 504 from the platform, or a dropped network.
+  - The busy state holds through it.
+  - A 503 means the function did not run, so the code was not used. If the retry then gets a 404, the message says
+    the code was not found or was already used, and to make a new one.
+  - transfer-put's own 503 "full" is an answer and is not retried.
+- Not retried, on purpose:
+  - issue-recovery-code: its screen has its own "try again".
+  - recover-password: it uses up a single-use code, so a lost answer must not be sent twice.
+- Tests (mocked fetch):
+  - take: 503 then 200 succeeds; 503 twice gives the server message; 503 then 404 gives the new-code message; a
+    dropped network then 200 succeeds; 404, 429 and 500 are not retried;
+  - put: "full" is not retried; a bare 503 then 200 shows the code.
+
 # 3.23.4 — a lighter page: index.html's notes move out — 2026-12-02
 
 - Q-76: the first paint waited for the browser to parse all of index.html, and half of it was comments (126 KB

@@ -14,7 +14,8 @@ import { bootApp } from "./helpers/boot.mjs";
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const fixture = JSON.parse(readFileSync(path.join(root, "test/fixtures/old-app-backup-v1.json"), "utf8"));
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, label) { for (let i = 0; i < 200; i++) { if (await fn()) return; await wait(10); } assert.fail("timed out: " + label); }
+// 4 s: a 502/503/504 or a dead network is retried once after 1.5 s (Q-82).
+async function until(fn, label) { for (let i = 0; i < 400; i++) { if (await fn()) return; await wait(10); } assert.fail("timed out: " + label); }
 
 const ALPHA = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 function encodeCode(bytes) { // Crockford base32, MSB first, no padding: 13 bytes -> 21 characters
@@ -179,6 +180,58 @@ test("a rate limit and a dead network are reported as such, and the typed code s
   mode = "net";
   await enter(window, tr.text);
   await until(() => /אין חיבור/.test($(window, "#transferBody").textContent), "network");
+});
+
+// Q-82: the function did not answer (a cold start: 502/503/504) or the network dropped: one retry, about 1.5 s later.
+test("Q-82: a 503 then a 200: the retry takes the transfer, and the member never sees an error", async () => {
+  const tr = await makeTransfer(withWeight);
+  const answers = [fail(503), ok(tr.response)];
+  const { window, requests } = await boot({ server: () => answers.shift() || fail(404) });
+  window.haimuniaTransfer.open();
+  await enter(window, tr.text);
+  await until(() => window.dbLoadBodyweight().then((b) => b.some((x) => x.weight === 81.4)), "imported after the retry");
+  assert.equal(takes(requests).length, 2, "one retry, no more");
+  assert.doesNotMatch($(window, "#transferBody").textContent, /השרת לא ענה/);
+});
+
+test("Q-82: a 503 twice: the server message, after exactly one retry", async () => {
+  const tr = await makeTransfer(withWeight);
+  const { window, requests } = await boot({ server: () => fail(503) });
+  window.haimuniaTransfer.open();
+  await enter(window, tr.text);
+  await until(() => /השרת לא ענה/.test($(window, "#transferBody").textContent), "server");
+  assert.equal(takes(requests).length, 2);
+  assert.equal((await window.dbLoadBodyweight()).length, 0);
+});
+
+test("Q-82: a 503 then a 404: the code is used or expired, make a new one", async () => {
+  const tr = await makeTransfer(withWeight);
+  const answers = [fail(503), fail(404)];
+  const { window, requests } = await boot({ server: () => answers.shift() || fail(404) });
+  window.haimuniaTransfer.open();
+  await enter(window, tr.text);
+  await until(() => /הקוד לא נמצא, או שכבר נוצל/.test($(window, "#transferBody").textContent), "not found");
+  assert.match($(window, "#transferBody").textContent, /אפשר ליצור קוד חדש/);
+  assert.equal(takes(requests).length, 2);
+});
+
+test("Q-82: a dropped network then a 200 also gets its one retry; a 404, 429 or 500 is never retried", async () => {
+  const tr = await makeTransfer(withWeight);
+  let n = 0;
+  const { window, requests } = await boot({ server: () => { n++; if (n === 1) throw new Error("offline"); return ok(tr.response); } });
+  window.haimuniaTransfer.open();
+  await enter(window, tr.text);
+  await until(() => window.dbLoadBodyweight().then((b) => b.some((x) => x.weight === 81.4)), "imported after the retry");
+  assert.equal(takes(requests).length, 2);
+  for (const status of [404, 429, 500]) {
+    const t2 = await makeTransfer(withWeight);
+    const b = await boot({ server: () => fail(status) });
+    b.window.haimuniaTransfer.open();
+    await enter(b.window, t2.text);
+    await until(() => !/רגע|מעבירים|…/.test(b.window.document.querySelector("#transferBody [type=submit]")?.textContent || "") && takes(b.requests).length >= 1, `${status} answered`);
+    await wait(1800);
+    assert.equal(takes(b.requests).length, 1, `${status}: no retry`);
+  }
 });
 
 test("ciphertext that does not decrypt (wrong key or tampered) is refused and nothing is written", async () => {
