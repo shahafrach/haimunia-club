@@ -288,6 +288,9 @@ test("Q-70: installed app, first launch: the cookie's code is there, so the one 
   await until(() => $(window, "#connectRecoveryCard"), "joined");
   assert.deepEqual(log.rpc, [["join_circle", { p_token: "ABCD2345" }]], "the cookie's code, once");
   assert.doesNotMatch(window.document.cookie, /hm_join=/, "cleared once in the club");
+  // The arrival check is fire-and-forget (connect.js probeHandoff), so it can land a moment after the join: wait for
+  // it (at most 2 s), then the same assertion. Q-79's membership hint added one settings write to this flow.
+  for (let i = 0; i < 40 && (await window.dbGetSetting("haimunia:handoffProbed")) !== true; i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(await window.dbGetSetting("haimunia:handoffProbed"), true, "the arrival check ran once");
   assert.deepEqual([state.profile.display_name, state.profile.emoji], ["דנה", "💪"]);
   $(window, "[data-connect='card-done']").click();

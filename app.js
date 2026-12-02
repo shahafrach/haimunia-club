@@ -15,7 +15,7 @@ let barWeight = 20;
 // Single source of truth for the app version. After bumping this, run
 // `npm run sync-version` to copy it into SW_VERSION in sw.js — `npm test`
 // fails if the two drift apart.
-const APP_VERSION = "3.23.2";
+const APP_VERSION = "3.23.3";
 
 // A movement typed into the WOD builder that isn't in the built-in list
 // above - persisted (see WODTAGSTORE), same "custom X" pattern as
@@ -4993,9 +4993,13 @@ function renderRecoveryNudge() {
     </div>`;
 }
 // Q-49: not in a club yet: the join code field, the one join component (src/connect.js), below the day's list.
+// Q-79: only when the device knows the member is NOT in a club. While that is unknown (the session and the club
+// still loading), nothing: a member never sees the card flash on open.
 function renderJoinCard() {
   if (!window.haimuniaJoin || !window.haimuniaConnect || !window.haimuniaConnect.enabled()) return "";
   if (window.haimuniaClub && window.haimuniaClub.available()) return "";
+  const m = typeof window.haimuniaConnect.membership === "function" ? window.haimuniaConnect.membership() : "not";
+  if (m !== "not") return "";
   return window.haimuniaJoin.cardHtml("add");
 }
 // Q-53b: the one empty state. `text` is trusted markup (callers escape what they interpolate); `cls` keeps an old
