@@ -78,6 +78,11 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 | Q-08 | release | blocked | Q-21 | Dependabot in haimunia-app-demo after launch: #153 setup-cli, #155 supabase-js, #174 claude-code-action, #175 fake-indexeddb, #176 playwright 1.65 (browser-check), #177 jsdom 31 | – | Held until after launch (owner, 2026-11-15). #176 is a deliberate exact pin (scripts/browser-check/package.json: moving it means re-measuring). #177 is a jsdom major. Each one gets a full CI run on a branch updated from main. **release 2026-11-15:** launch postponed; take these after the gate pass (Q-21), one at a time. |
 | Q-20 | release | blocked | Shahaf | Standard template repository from haimunia-club | – | Needs Shahaf to create an empty repository and add it to the session. release then writes the fixes row. |
 
+## Status (Claude for the owner, 2026-12-02 08:30)
+- Club #78 (3.23.3) merged. Verified ready, no shared files: demo #204 (lab all green), club #79 (tests only), club #80 (3.23.4, index.html comments out). Owner merges #204, #79, #80 in that order.
+- Q-78 fail-under-90 stays off until a week of nightly medians at 90+ (fixes' rule, agreed).
+- After the merges: pilot goes out once the owner confirms the tab bar and join card on 3.23.4.
+
 ## Status (fixes, 2026-12-02, Q-76 option (a))
 - Club #80 (3.23.4): 265 comments moved from index.html to docs/index-notes.md, by script. index.html is 257 KB -> 131 KB.
   - Chromium: the same CSSOM (688 rules) and the same DOM before and after.
