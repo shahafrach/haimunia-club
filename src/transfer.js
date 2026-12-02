@@ -97,6 +97,33 @@
   }
 
   /** Build, encrypt and upload one transfer: the old app's createTransferCode. Resolves to the code; throws Error(<reason>). */
+  // Q-82: one retry, about 1.5 s later, when the function did not answer: a 502/503/504 from the platform (a cold
+  // Edge Function start in the lab, run 46875111811) or no answer at all. A 503 means the function did not run, so a
+  // code is not used up by it. retryable(res) can veto a 503 that is a real answer (transfer-put's 503 "full").
+  // The busy state stays on through the retry: the caller is still awaiting.
+  var RETRY_MS = 1500;
+  var RETRY_STATUS = { 502: true, 503: true, 504: true };
+  function pause(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function postWithRetry(url, init, retryable) {
+    for (var attempt = 0; ; attempt++) {
+      var ctl = typeof AbortController === "function" ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctl) ctl.abort(); }, TIMEOUT_MS);
+      var res = null, netErr = false;
+      try { res = await fetch(url, Object.assign({}, init, { signal: ctl ? ctl.signal : undefined })); }
+      catch (e) { netErr = true; } finally { clearTimeout(timer); }
+      var again = attempt === 0 && (netErr || (!!RETRY_STATUS[res.status] && (!retryable || await retryable(res))));
+      if (!again) {
+        if (netErr) throw new Error("network_after_retry");
+        return res;
+      }
+      await pause(RETRY_MS);
+    }
+  }
+  // transfer-put answers 503 { error: "full" } on purpose (haimunia-app-demo _shared/transfer.mjs): that is not retried.
+  async function isFull(res) {
+    try { var r = res.clone ? res.clone() : res; var b = await r.json(); return !!(b && b.error === "full"); } catch (e) { return false; }
+  }
+
   async function createCode() {
     var c = cfg();
     if (!c || !c.supabaseUrl || !c.supabasePublishableKey) throw new Error("not_configured");
@@ -108,18 +135,16 @@
     var iv = webCrypto().getRandomValues(new Uint8Array(12));
     var ct = new Uint8Array(await webCrypto().subtle.encrypt({ name: "AES-GCM", iv: iv, additionalData: enc(AAD) }, d.key, plain));
     if (ct.length > MAX_CIPHERTEXT) throw new Error("too_large_put");
-    var ctl = typeof AbortController === "function" ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, TIMEOUT_MS);
     var res;
     try {
-      res = await fetch(c.supabaseUrl.replace(/\/+$/, "") + "/functions/v1/transfer-put", {
+      res = await postWithRetry(c.supabaseUrl.replace(/\/+$/, "") + "/functions/v1/transfer-put", {
         method: "POST", headers: { "Content-Type": "application/json", apikey: c.supabasePublishableKey },
         body: JSON.stringify({ lookup: d.lookup, iv: toB64(iv), ciphertext: toB64(ct), device: transferDeviceId() }),
-        signal: ctl ? ctl.signal : undefined, credentials: "omit", cache: "no-store",
-      });
-    } catch (e) { throw new Error("network_put"); } finally { clearTimeout(timer); }
+        credentials: "omit", cache: "no-store",
+      }, async function (r) { return !(r.status === 503 && await isFull(r)); });
+    } catch (e) { throw new Error("network_put"); }
     if (res.status === 429) throw new Error("rate_limited_put");
-    if (res.status === 503) throw new Error("full");
+    if (res.status === 503 && await isFull(res)) throw new Error("full");
     if (res.status === 413) throw new Error("too_large_put");
     if (!res.ok) throw new Error("server");
     return encodeCode(codeBytes);
@@ -147,15 +172,13 @@
     var bytes = decodeCode(code);
     if (!bytes) throw new Error("bad_code");
     var d = await derive(bytes);
-    var ctl = typeof AbortController === "function" ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, TIMEOUT_MS);
     var res;
     try {
-      res = await fetch(c.supabaseUrl + "/functions/v1/transfer-take", {
+      res = await postWithRetry(c.supabaseUrl + "/functions/v1/transfer-take", {
         method: "POST", headers: { "Content-Type": "application/json", apikey: c.supabasePublishableKey },
-        body: JSON.stringify({ lookup: d.lookup }), signal: ctl ? ctl.signal : undefined, cache: "no-store", credentials: "omit",
+        body: JSON.stringify({ lookup: d.lookup }), cache: "no-store", credentials: "omit",
       });
-    } catch (e) { throw new Error("network"); } finally { clearTimeout(timer); }
+    } catch (e) { throw new Error("network"); }
     if (res.status === 404) throw new Error("not_found");
     if (res.status === 429) throw new Error("rate_limited");
     if (!res.ok) throw new Error("server");
@@ -174,7 +197,7 @@
 
   var ERRORS = {
     bad_code: "הקוד לא נראה תקין. הוא באורך 21 תווים, למשל XXXX-XXXX-XXXX-XXXX-XXXXX.",
-    not_found: "הקוד לא נמצא. הוא תקף פעם אחת ו-24 שעות בלבד. אפשר ליצור קוד חדש במקום שבו נוצר.",
+    not_found: "הקוד לא נמצא, או שכבר נוצל. הוא תקף פעם אחת ו-24 שעות בלבד. אפשר ליצור קוד חדש במקום שבו נוצר.",
     rate_limited: "יותר מדי ניסיונות. אפשר לנסות שוב בעוד רבע שעה.",
     network: "אין חיבור כרגע. אפשר לנסות שוב כשהחיבור חוזר. הקוד לא נוצל.",
     server: "השרת לא ענה כמו שצריך. אפשר לנסות שוב בעוד רגע.",

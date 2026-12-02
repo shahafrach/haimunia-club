@@ -264,3 +264,27 @@ test("F-024: on the log screen the iOS banner is one line, steps aside once an e
   assert.equal($(window, "#iosInstallInline"), null, "dismissed: no link either");
   assert.equal(window.localStorage.getItem("haimunia:iosInstallDismissed"), "1");
 });
+
+// Q-82: transfer-put's own 503 { error: "full" } is an answer, never retried; a bare 503 (the function did not run)
+// is retried once, about 1.5 s later, and the code then shows.
+test("Q-82: creating a code: 503 'full' says so at once; a bare 503 then 200 shows the code after one retry", async () => {
+  for (const [first, wantCode] of [[{ ok: false, status: 503, json: async () => ({ error: "full" }) }, false], [{ ok: false, status: 503, json: async () => ({}) }, true]]) {
+    const server = makeServer();
+    const handle = server.handle.bind(server);
+    let n = 0;
+    server.handle = (url, init) => { if (url.endsWith("/transfer-put") && n++ === 0) { server.puts.push({ url, init, body: JSON.parse(init.body) }); return first; } return handle(url, init); };
+    const tab = (await boot({ installed: false, iphone: true, server })).window;
+    assert.equal(await tab.importBackupData(backup), true);
+    tab.haimuniaTransfer.open("create");
+    $(tab, "[data-transfer='create']").click();
+    if (wantCode) {
+      for (let i = 0; i < 400 && !$(tab, "#transferNewCode"); i++) await wait(10);
+      assert.ok($(tab, "#transferNewCode"), "the code after the retry");
+      assert.equal(server.puts.length, 2, "one retry");
+    } else {
+      await until(() => /השרת עמוס כרגע/.test($(tab, "#transferBody").textContent), "full");
+      await wait(1800);
+      assert.equal(server.puts.length, 1, "'full' is not retried");
+    }
+  }
+});
