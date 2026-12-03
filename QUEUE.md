@@ -81,6 +81,13 @@ Full history: QUEUE-archive.md on this branch. Do not read it unless a row point
 | Q-08 | release | blocked | Q-21 | Dependabot in haimunia-app-demo after launch: #153 setup-cli, #155 supabase-js, #174 claude-code-action, #175 fake-indexeddb, #176 playwright 1.65 (browser-check), #177 jsdom 31 | – | Held until after launch (owner, 2026-11-15). #176 is a deliberate exact pin (scripts/browser-check/package.json: moving it means re-measuring). #177 is a jsdom major. Each one gets a full CI run on a branch updated from main. **release 2026-11-15:** launch postponed; take these after the gate pass (Q-21), one at a time. |
 | Q-20 | release | blocked | Shahaf | Standard template repository from haimunia-club | – | Needs Shahaf to create an empty repository and add it to the session. release then writes the fixes row. |
 
+## Status (fixes, 2026-12-03, Q-83 lab green)
+- Demo #206 lab run 46950283485, against club #82 (3.23.6): GREEN.
+  - 66 runs: 66 passed; axe: no violations.
+  - Persona D: 8/8, including the new-phone Face ID sign-in that hung on "רגע…".
+  - Lighthouse best of 3: 90 (median 86).
+- Order: the owner merges club #82. Then fixes sets LAB_CLUB_REF back to main on #206, or the owner closes #206 (it then changes nothing).
+
 ## Status (fixes, 2026-12-02, Q-83)
 - Club #82 (3.23.6). Cause 1, a real bug since 5a04865 (Q-38c/d/e): the NET_FAIL message was deleted while four places still used it.
   - Any lost connection during a passkey sign-in, "שכחתי סיסמה" or the recovery card threw a ReferenceError, so the screen stayed on "רגע…" for good.
