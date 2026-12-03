@@ -105,13 +105,13 @@
       var settings = global.document && global.document.getElementById("settingsOverlay");
       if (settings && settings.classList.contains("open")) return "settings";
       // app.js's top-level `tab`: classic scripts share one global lexical scope.
-      var t = typeof tab === "string" ? tab : ""; // eslint-disable-line no-undef
+      var t = typeof tab === "string" ? tab : "";
       if (t === "add" || t === "history" || t === "calendar" || t === "wod" || t === "club") return t;
     } catch (e) { /* app.js not run yet */ }
     return "other";
   }
   function appVersion() {
-    try { if (typeof APP_VERSION === "string" && /^[0-9A-Za-z._-]{1,20}$/.test(APP_VERSION)) return APP_VERSION; } catch (e) { /* TDZ */ } // eslint-disable-line no-undef
+    try { if (typeof APP_VERSION === "string" && /^[0-9A-Za-z._-]{1,20}$/.test(APP_VERSION)) return APP_VERSION; } catch (e) { /* TDZ */ }
     return "unknown";
   }
 

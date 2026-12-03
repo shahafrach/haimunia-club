@@ -374,7 +374,7 @@
       joinToken = null; clearInviteCookie();
       try { await loadAccount(); } catch (e) { S.inClub = true; }
       await saveProfile(name, (S.profile && S.profile.emoji) || "💪");
-      if (typeof setMemberName === "function") setMemberName(name); // eslint-disable-line no-undef
+      if (typeof setMemberName === "function") setMemberName(name);
       S.drafts = {};
       await issueCodeQuiet();
       goSecure("onboard");
@@ -807,7 +807,7 @@
   }
   function goMigrate() {
     S.busy = false; S.error = "";
-    if (typeof hasAnyMemberData === "function" && hasAnyMemberData()) { finishOnboarding(); return; } // eslint-disable-line no-undef
+    if (typeof hasAnyMemberData === "function" && hasAnyMemberData()) { finishOnboarding(); return; }
     setOnboard("migrate");
     S.view = "restore-offer"; paint();
   }
@@ -815,7 +815,7 @@
     setOnboard(null);
     try { dbSetSetting(RESTORE_OFFERED_KEY, true).catch(function () {}); } catch (e) {}
     track("dashboard_reached");
-    try { if (typeof tab !== "undefined") tab = "add"; } catch (e) {} // eslint-disable-line no-undef
+    try { if (typeof tab !== "undefined") tab = "add"; } catch (e) {}
     close();
   }
   function needsRecoverySave() { return signedIn() && S.hasCode && !S.recoverySaved; }
@@ -864,7 +864,7 @@
   // Q-42: the first sign-in on an empty installed app offers the old log back (once per device).
   var RESTORE_OFFERED_KEY = "haimunia:restoreOffered";
   async function shouldOfferRestore() {
-    if (!installed() || typeof hasAnyMemberData !== "function" || hasAnyMemberData()) return false; // eslint-disable-line no-undef
+    if (!installed() || typeof hasAnyMemberData !== "function" || hasAnyMemberData()) return false;
     try { return !(await dbGetSetting(RESTORE_OFFERED_KEY)); } catch (e) { return false; }
   }
 
@@ -1064,7 +1064,7 @@
     if (/Android/i.test(ua)) return "android";
     return "other";
   }
-  function canPromptInstall() { try { return typeof deferredInstallPrompt !== "undefined" && !!deferredInstallPrompt; } catch (e) { return false; } } // eslint-disable-line no-undef
+  function canPromptInstall() { try { return typeof deferredInstallPrompt !== "undefined" && !!deferredInstallPrompt; } catch (e) { return false; } }
   function stepsHtml(ios) {
     var kind = browserKind();
     if (kind === "ios-old-other") {
@@ -1379,7 +1379,7 @@
       }
     }
     else if (a === "passkey-signin") { doPasskeySignIn(); }
-    else if (a === "install-prompt") { if (typeof installApp === "function") installApp(); } // eslint-disable-line no-undef
+    else if (a === "install-prompt") { if (typeof installApp === "function") installApp(); }
     else if (a === "restore-transfer" || a === "restore-file" || a === "restore-skip") {
       try { dbSetSetting(RESTORE_OFFERED_KEY, true).catch(function () {}); } catch (err) {}
       if (a === "restore-skip") { track("migration_skipped"); if (S.onboard || S.firstRun) finishOnboarding(); else { S.view = nextView(); paint(); } }
@@ -1387,7 +1387,7 @@
         track("migration_started");
         if (S.onboard || S.firstRun) finishOnboarding(); else close();
         if (a === "restore-transfer" && window.haimuniaTransfer) window.haimuniaTransfer.open("take");
-        if (a === "restore-file" && typeof triggerImport === "function") triggerImport(); // eslint-disable-line no-undef
+        if (a === "restore-file" && typeof triggerImport === "function") triggerImport();
       }
     }
     else if (a === "passkey-register-status") { registerFromStatus(); }
@@ -1484,7 +1484,7 @@
   function resumeOnboarding() {
     if (!signedIn() || !S.onboard) return false;
     if (S.onboard === "secure") { S.firstRun = true; open("secure", true); readRecoveryCode().then(function (c) { S.code = c; goSecure("onboard"); }); return true; }
-    if (typeof hasAnyMemberData === "function" && hasAnyMemberData()) { setOnboard(null); return false; } // eslint-disable-line no-undef
+    if (typeof hasAnyMemberData === "function" && hasAnyMemberData()) { setOnboard(null); return false; }
     open("restore-offer", true); return true;
   }
   // Q-79: when init has run its course, the join prompts can decide (a club-less device shows the card then, if it
