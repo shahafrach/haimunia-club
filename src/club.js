@@ -336,7 +336,7 @@
     var head = '<h2 class="section-label" style="margin-top:16px;">הפיד</h2>';
     if (f.error) return head + '<div class="card" style="text-align:center;"><div style="margin-bottom:10px;">לא הצלחנו לטעון את הפיד.</div><button class="chip-btn" data-club="retry">ניסיון חוזר</button></div>';
     if (!f.loaded) return head + '<div style="color:var(--steel); text-align:center; padding:16px;" role="status">טוענים…</div>';
-    if (!f.rows.length) return head + (typeof emptyStateHtml === "function" ? emptyStateHtml("עוד אין פוסטים במועדון.") : '<div class="empty-state"><span>עוד אין פוסטים במועדון.</span></div>'); // eslint-disable-line no-undef
+    if (!f.rows.length) return head + (typeof emptyStateHtml === "function" ? emptyStateHtml("עוד אין פוסטים במועדון.") : '<div class="empty-state"><span>עוד אין פוסטים במועדון.</span></div>');
     return head + f.rows.map(function (r) { return postHtml(r, staff); }).join("") +
       (f.done ? "" : '<div style="text-align:center;"><button class="chip-btn" data-club="more"' + (f.loading ? " disabled" : "") + ">עוד פוסטים</button></div>");
   }
@@ -657,7 +657,7 @@
     else if (a === "del-ann") askConfirm({ title: "מחיקת הודעה", message: "ההודעה תימחק לכל המועדון.", confirmLabel: "מחיקה", payload: { op: "delete-announcement", id: id } });
     else if (a === "edit-line") {
       var row = C.feed.rows.find(function (r) { return r.post_id === id; });
-      if (row && typeof openClubLineSheet === "function") openClubLineSheet({ initial: lineOf(row), onSave: function (text) { return editLine(id, text); } }); // eslint-disable-line no-undef
+      if (row && typeof openClubLineSheet === "function") openClubLineSheet({ initial: lineOf(row), onSave: function (text) { return editLine(id, text); } });
     }
     else if (a === "clear-line") editLine(id, "");
     else if (a === "del-post") askConfirm({ title: "מחיקת פוסט", message: "הפוסט יימחק לכל המועדון.", confirmLabel: "מחיקה", payload: { op: "delete-post", id: id } });

@@ -67,18 +67,18 @@
   }
   function standalone() {
     try {
-      if (typeof isStandalone === "function") return !!isStandalone(); // eslint-disable-line no-undef
+      if (typeof isStandalone === "function") return !!isStandalone();
       return !!(global.matchMedia && global.matchMedia("(display-mode: standalone)").matches);
     } catch (e) { return false; }
   }
   function appVersion() {
-    try { if (typeof APP_VERSION === "string") return APP_VERSION.slice(0, 20); } catch (e) { /* TDZ */ } // eslint-disable-line no-undef
+    try { if (typeof APP_VERSION === "string") return APP_VERSION.slice(0, 20); } catch (e) { /* TDZ */ }
     return "unknown";
   }
   function screenKnown(s) { return SCREENS.some(function (x) { return x[0] === s; }); }
   function currentScreen() {
     try {
-      var t = typeof tab === "string" ? tab : ""; // eslint-disable-line no-undef
+      var t = typeof tab === "string" ? tab : "";
       if (screenKnown(t)) return t;
     } catch (e) { /* app.js not run yet */ }
     return "other";
@@ -134,7 +134,7 @@
   }
 
   function sheetHtml() {
-    var esc_ = typeof esc === "function" ? esc : function (s) { return String(s); }; // eslint-disable-line no-undef
+    var esc_ = typeof esc === "function" ? esc : function (s) { return String(s); };
     var draft = el("feedbackText") ? el("feedbackText").value : "";
     return '<div style="color:var(--chalk); font-size:var(--fs-3); font-weight:700; line-height:1.5; margin-bottom:4px;">מה לא עובד טוב, או מה היה עוזר לכם?</div>' +
       '<div style="color:var(--steel); font-size:var(--fs-2); line-height:1.6; margin-bottom:12px;">נשלח בלי שם ובלי שם משתמש, ורק מפעיל האפליקציה קורא.</div>' +
@@ -170,7 +170,7 @@
     var o = el("feedbackOverlay");
     if (!o) return;
     o.classList.remove("open");
-    if (typeof releaseScrollLockIfLastDialog === "function") releaseScrollLockIfLastDialog(); else global.document.body.style.overflow = ""; // eslint-disable-line no-undef
+    if (typeof releaseScrollLockIfLastDialog === "function") releaseScrollLockIfLastDialog(); else global.document.body.style.overflow = "";
     if (S.opener && typeof S.opener.focus === "function") { try { S.opener.focus(); } catch (e) { /* ok */ } }
     S.opener = null;
   }

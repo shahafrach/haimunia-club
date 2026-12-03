@@ -9,7 +9,9 @@
     "test": "node --test"
   },
   "devDependencies": {
+    "eslint": "9.39.0",
     "fake-indexeddb": "^6.0.0",
+    "globals": "15.15.0",
     "jsdom": "^30.1.0"
   }
 }
