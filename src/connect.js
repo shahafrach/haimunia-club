@@ -212,6 +212,22 @@
   function markRecoverySaved() { if (!S.recoverySaved) track("recovery_saved"); setRecoverySaved(true); }
   function currentUsername() { return S.user && S.user.email ? String(S.user.email).split("@")[0] : ""; }
   function isRateLimit(err) { return !!err && (err.status === 429 || /rate.?limit|too many/i.test(String(err.message || err.code || ""))); }
+  // Q-83: no screen waits on a network call without a limit. 15 s, then the call counts as a lost connection
+  // ("timed_out" is one of isNetwork's words), the screen leaves "רגע…" and says so, and the member can try again.
+  // (Lab D, demo run 46925021573: the sign-in screen stayed on "רגע…" for 30 s+.) The ceremony itself (Face ID,
+  // the member choosing) is never limited: only the server steps around it.
+  var STEP_LIMIT_MS = 15000;
+  // Q-83: this message was removed in 5a04865 while four places kept using it, so a lost connection during a passkey
+  // sign-in, "שכחתי סיסמה" or the recovery card threw a ReferenceError instead of saying so, and the screen stayed on
+  // "רגע…". test/connect.test.mjs (Q-83) reaches every one of those paths.
+  var NET_FAIL = "אין חיבור כרגע. בדקו את האינטרנט ונסו שוב.";
+  function withLimit(promise, step) {
+    var timer;
+    var limit = new Promise(function (_, reject) {
+      timer = setTimeout(function () { var e = new Error("timed_out: " + step); e.name = "AuthRetryableFetchError"; reject(e); }, STEP_LIMIT_MS);
+    });
+    return Promise.race([Promise.resolve(promise), limit]).finally(function () { clearTimeout(timer); });
+  }
   function isNetwork(err) { return !!err && (/failed to fetch|network|load failed|timed_out|not configured/i.test(String(err.message || "")) || err.name === "AuthRetryableFetchError"); }
   function authErrorText(err) {
     if (!err) return "";
@@ -396,16 +412,16 @@
     S.busy = true; S.error = ""; S.errors = {}; paint();
     try {
       var c = await getClient();
-      var r = await withCaptcha(function (t) { return c.auth.signInWithPassword({ email: toEmail(username), password: password, options: t ? { captchaToken: t } : undefined }); });
+      var r = await withCaptcha(function (t) { return withLimit(c.auth.signInWithPassword({ email: toEmail(username), password: password, options: t ? { captchaToken: t } : undefined }), "sign-in"); });
       if (r.error) {
         var text = authErrorText(r.error);
         return fail("login", text ? {} : { password: "שם הכניסה או הסיסמה לא נכונים" }, text);
       }
       S.drafts = {};
       setChoice("connected");
-      await loadAccount();
+      await withLimit(loadAccount(), "account");
       S.busy = false;
-      if (await shouldOfferRestore()) { S.view = "restore-offer"; paint(); return; }
+      if (await withLimit(shouldOfferRestore(), "restore")) { S.view = "restore-offer"; paint(); return; }
       S.view = nextView(); paint();
       if (S.view === "join" && joinToken) joinWithToken(joinToken);
     } catch (e) { fail("login", {}, authErrorText(e) || "לא ניתן להתחבר כרגע, נסו שוב"); }
@@ -470,10 +486,10 @@
   async function signInAfterReset(username, password, generated) {
     try {
       var c = await getClient();
-      var r = await withCaptcha(function (t) { return c.auth.signInWithPassword({ email: toEmail(username), password: password, options: t ? { captchaToken: t } : undefined }); });
+      var r = await withCaptcha(function (t) { return withLimit(c.auth.signInWithPassword({ email: toEmail(username), password: password, options: t ? { captchaToken: t } : undefined }), "sign-in"); });
       if (r.error) return false;
       setChoice("connected");
-      await loadAccount();
+      await withLimit(loadAccount(), "account");
       if (!generated) offerSave(username, password);
       return true;
     } catch (e) { return false; }
@@ -635,8 +651,9 @@
   function passkeyBtn() {
     if (!passkeyReady()) return "";
     var ready = PK.prep || (client && client.auth && client.auth.signInWithPasskey && !passkeySplit(client));
-    if (!ready) { setTimeout(preparePasskey, 0); return ""; }
-    return btn("כניסה עם " + passkeyName(), 'data-connect="passkey-signin"');
+    // Q-83: while a sign-in is under way, no second challenge is fetched beside it (it raced the verify).
+    if (!ready) { if (!S.busy) setTimeout(preparePasskey, 0); return ""; }
+    return btn((S.error ? "נסו שוב עם " : "כניסה עם ") + passkeyName(), 'data-connect="passkey-signin"');
   }
   function doPasskeySignIn() {
     if (S.busy) return;
@@ -657,16 +674,16 @@
   async function finishPasskey(cred, prep, from) {
     try {
       var c = await getClient();
-      var r = await c.auth._verifyPasskeyAuthentication({ challengeId: prep.challenge_id, credential: credentialJSON(cred) });
+      var r = await withLimit(c.auth._verifyPasskeyAuthentication({ challengeId: prep.challenge_id, credential: credentialJSON(cred) }), "passkey-verify");
       if (r && r.error) { setTimeout(preparePasskey, 0); return fail(from, {}, passkeyError(r.error)); }
       await afterPasskeySignIn();
     } catch (e) { setTimeout(preparePasskey, 0); fail(from, {}, passkeyError(e)); }
   }
   async function afterPasskeySignIn() {
     setChoice("connected");
-    await loadAccount();
+    await withLimit(loadAccount(), "account");
     S.busy = false; S.drafts = {};
-    if (await shouldOfferRestore()) { S.view = "restore-offer"; paint(); return; }
+    if (await withLimit(shouldOfferRestore(), "restore")) { S.view = "restore-offer"; paint(); return; }
     S.view = nextView(); paint();
     if (S.view === "join" && joinToken) joinWithToken(joinToken);
   }
@@ -1552,6 +1569,8 @@
     needsRecoverySave: needsRecoverySave,
     openRecoveryCard: function () { if (!signedIn()) return; readRecoveryCode().then(function (c) { S.code = c; S.copied = false; open("code-view", false); }); },
     membership: membership,
+    // Q-83: tests shorten the 15 s step limit; nothing in the app calls this.
+    _setStepLimit: function (ms) { STEP_LIMIT_MS = ms > 0 ? ms : 15000; },
     isOpen: isOpen, enabled: enabled, parseToken: parseToken, isCode: isCode, opensInstall: opensInstall, joinWith: joinWith,
     getClient: getClient,
     onChange: function (f) { listeners.push(f); },
